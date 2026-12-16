@@ -4,6 +4,10 @@
  * Určeno pro tumarsrobot.unas.cz (Webzdarma.cz)
  */
 
+// Varování/chyby PHP nesmí rozbít JSON odpověď (na free hostingu bývá display_errors zapnuté).
+@ini_set('display_errors', '0');
+@error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
+
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
@@ -630,7 +634,7 @@ function searchAll($query, $page = 1) {
     }
     $merged = wflixDedupMovies($allMovies);
     $err = (!empty($merged) || empty($errs)) ? null : implode(' | ', $errs);
-    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj', 'hellspy', 'fastshare']];
+    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj', 'hellspy', 'fastshare'], 'errors' => $errs];
 }
 
 function resolveSourceVideo($source, $url) {
@@ -774,6 +778,7 @@ function handleSearch($source = 'prehrajto') {
     $page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
     if ($page < 1) $page = 1;
     if ($page > 50) $page = 50;
+    $warnings = [];   // chyby jednotlivých zdrojů, i když se výsledky nakonec našly jinde
 
     if (empty($query)) {
         echo json_encode([
@@ -803,8 +808,10 @@ function handleSearch($source = 'prehrajto') {
     } elseif ($source === 'all') {
         $r = searchAll($query, $page);
         $fallbackUsed = 'all';
+        if (!empty($r['errors']) && is_array($r['errors'])) $warnings = array_merge($warnings, $r['errors']);
     } else {
         $r = searchPrehraj($query, $page);
+        if (!empty($r['error'])) $warnings[] = $r['error'];
         // Sledujteto jako fallback pro prehraj.to (duplication prevention při sloučení).
         // Zapne se při chybě/prázdném výsledku; pro explicitní "jen prehrajto" lze poslat fallback=0.
         $allowFallback = !isset($_GET['fallback']) || $_GET['fallback'] === '' || $_GET['fallback'] === '1' || $_GET['fallback'] === 'true';
@@ -845,6 +852,7 @@ function handleSearch($source = 'prehrajto') {
         'movies' => $movies
     ];
     if ($fallbackUsed) $out['fallback'] = $fallbackUsed;
+    if (!empty($warnings)) $out['warnings'] = array_values(array_unique($warnings));
     wflixSearchCacheWrite($cacheFile, $out);
     echo json_encode($out, JSON_UNESCAPED_UNICODE);
 }
@@ -1049,7 +1057,18 @@ function handleThumb() {
     } else {
         $pattern = '~' . implode('|', array_filter([wflixAliasPattern($q), wflixAliasPattern($t)])) . '~i';
     }
-    if (strlen($pattern) > 300 || $pattern === '~~i' || @preg_match($pattern, '') === false) {
+    // Uživatelský regex nesmí zablokovat proces (ReDoS): krátký, bez vnořených kvantifikátorů,
+    // zpětných odkazů a lookaround/rekurze + nízký limit backtrackingu pro všechna další volání preg_*.
+    @ini_set('pcre.backtrack_limit', '20000');
+    @ini_set('pcre.recursion_limit', '2000');
+    $reBad = false;
+    if ($re !== '') {
+        foreach (['/[+*}]\s*\)\s*[+*{]/', '/\\\\[1-9]/', '/\(\?[=!<>RP&\d]/'] as $badRe) {
+            if (preg_match($badRe, $re)) { $reBad = true; break; }
+        }
+        if (strlen($re) > 120) $reBad = true;
+    }
+    if ($reBad || strlen($pattern) > 300 || $pattern === '~~i' || @preg_match($pattern, '') === false) {
         echo json_encode(['success' => false, 'error' => 'Invalid or too long regex']);
         exit;
     }
@@ -1111,6 +1130,91 @@ function handleThumb() {
 }
 
 /**
+ * Bezpečné odchozí požadavky (ochrana proti SSRF): jen veřejné IPv4 adresy, porty 80/443/8080/8443,
+ * žádné přihlašovací údaje v URL. Přesměrování se následují ručně a každý skok se kontroluje znovu;
+ * IP se připíná přes CURLOPT_RESOLVE, aby se mezi kontrolou a připojením nedala podvrhnout DNS.
+ */
+function wflixIsPublicIp($ip) {
+    if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return false;
+    $p = array_map('intval', explode('.', $ip));
+    if ($p[0] === 100 && $p[1] >= 64 && $p[1] <= 127) return false;   // CGNAT 100.64.0.0/10
+    if ($p[0] === 192 && $p[1] === 0 && $p[2] === 0) return false;
+    if ($p[0] === 198 && ($p[1] === 18 || $p[1] === 19)) return false;
+    return true;
+}
+
+function wflixSafeTarget($url) {
+    $p = parse_url((string)$url);
+    if (!$p || empty($p['host'])) return null;
+    $scheme = strtolower(isset($p['scheme']) ? $p['scheme'] : '');
+    if ($scheme !== 'http' && $scheme !== 'https') return null;
+    if (isset($p['user']) || isset($p['pass'])) return null;
+    $port = isset($p['port']) ? (int)$p['port'] : ($scheme === 'https' ? 443 : 80);
+    if (!in_array($port, [80, 443, 8080, 8443], true)) return null;
+    $host = strtolower($p['host']);
+    $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : gethostbynamel($host);
+    if (!$ips) return null;
+    foreach ($ips as $ip) if (!wflixIsPublicIp($ip)) return null;
+    return ['host' => $host, 'port' => $port, 'ip' => $ips[0]];
+}
+
+function wflixHostMatches($url, array $domains) {
+    $host = strtolower((string)parse_url((string)$url, PHP_URL_HOST));
+    if ($host === '') return false;
+    foreach ($domains as $d) {
+        if ($host === $d || substr($host, -(strlen($d) + 1)) === '.' . $d) return true;
+    }
+    return false;
+}
+
+/** Vrátí ['url' => konečná URL, 'resolve' => [host:port:ip]] nebo null, když je cíl nepovolený. */
+function wflixFollowSafe($url, $maxHops = 4) {
+    for ($i = 0; $i <= $maxHops; $i++) {
+        $t = wflixSafeTarget($url);
+        if ($t === null) return null;
+        $resolve = [$t['host'] . ':' . $t['port'] . ':' . $t['ip']];
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_NOBODY => true,
+            CURLOPT_HEADER => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_RESOLVE => $resolve,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        ]);
+        curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $loc = (string)curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+        curl_close($ch);
+        if ($code >= 300 && $code < 400 && $loc !== '') { $url = $loc; continue; }
+        return ['url' => $url, 'resolve' => $resolve];
+    }
+    return null;
+}
+
+/** Krátká sdílená cache odkazů na video (podepsané URL platí hodiny, stránka se otevírá opakovaně). */
+function wflixVideoCacheFile($source, $url) {
+    return sys_get_temp_dir() . '/wflix-video/' . md5($source . '|' . $url) . '.json';
+}
+function wflixVideoCacheRead($file, $ttl = 120) {
+    if (!is_file($file) || (time() - (int)@filemtime($file)) > $ttl) return null;
+    $raw = @file_get_contents($file);
+    $d = $raw ? json_decode($raw, true) : null;
+    return (is_array($d) && !empty($d['success'])) ? $raw : null;
+}
+function wflixVideoCacheWrite($file, $json) {
+    $dir = dirname($file);
+    if (!is_dir($dir)) @mkdir($dir, 0700, true);
+    @file_put_contents($file, $json, LOCK_EX);
+    if (mt_rand(1, 50) === 1) {   // občas smaž staré soubory
+        foreach ((array)@glob($dir . '/*.json') as $f) if (time() - (int)@filemtime($f) > 3600) @unlink($f);
+    }
+}
+
+/**
  * Handle video streaming - proxy video content from CDN
  */
 function handleStream() {
@@ -1122,15 +1226,19 @@ function handleStream() {
         exit;
     }
     
-    // Validate URL looks like a media/CDN URL (kept permissive for known CDNs but requires media-like targets)
-    $isCdnHost = (strpos($url, 'premiumcdn.net') !== false || strpos($url, 'cdn') !== false);
-    $isMediaUrl = (bool)preg_match('#^https?://#i', $url) && (bool)preg_match('/\.(m3u8|mp4|ts)(\?|$)/i', $url);
-    if (!$isCdnHost && !$isMediaUrl) {
+    // Povolený je jen veřejný http(s) cíl: buď známý zdroj/CDN (podle domény), nebo přímý odkaz na médium.
+    // Dřív stačilo, aby URL kdekoli obsahovala "cdn", a šlo tak přeposlat libovolnou adresu (SSRF).
+    $streamHostOk = wflixHostMatches($url, ['premiumcdn.net', 'prehraj.to', 'prehrajto.cz', 'sledujteto.cz', 'hellspy.to', 'hellspy.cz', 'fastshare.cz', 'fastshare.cloud', 'bombuj.si']);
+    $isMediaUrl = (bool)preg_match('/\.(m3u8|mp4|ts)(\?|$)/i', $url);
+    $safe = ($streamHostOk || $isMediaUrl) ? wflixFollowSafe($url) : null;
+    if ($safe === null) {
+        http_response_code(400);
         header('Content-Type: application/json');
         echo json_encode(['success' => false, 'error' => 'URL must be from a supported CDN/media source']);
         exit;
     }
-    
+    $url = $safe['url'];
+
     // Get Range header if present (for video seeking)
     $range = isset($_SERVER['HTTP_RANGE']) ? $_SERVER['HTTP_RANGE'] : null;
     
@@ -1138,7 +1246,8 @@ function handleStream() {
     $ch = curl_init();
     curl_setopt($ch, CURLOPT_URL, $url);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, false);
-    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);   // přesměrování už vyřešil wflixFollowSafe
+    curl_setopt($ch, CURLOPT_RESOLVE, $safe['resolve']);
     curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
     curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
     curl_setopt($ch, CURLOPT_TIMEOUT, 0); // No timeout for streaming
@@ -1276,8 +1385,19 @@ function handleVideo($source = 'prehrajto') {
         $source = $inferred;
     }
 
+    $vcFile = wflixVideoCacheFile($source, $url);
+    $vcHit = wflixVideoCacheRead($vcFile);
+    if ($vcHit !== null) {
+        header('X-Wflix-Cache: hit');
+        echo $vcHit;
+        exit;
+    }
+
     if ($source !== 'prehrajto') {
-        echo json_encode(resolveSourceVideo($source, $url), JSON_UNESCAPED_UNICODE);
+        $vr = resolveSourceVideo($source, $url);
+        $vj = json_encode($vr, JSON_UNESCAPED_UNICODE);
+        if (!empty($vr['success'])) wflixVideoCacheWrite($vcFile, $vj);
+        echo $vj;
         exit;
     }
     
@@ -1352,13 +1472,15 @@ function handleVideo($source = 'prehrajto') {
         // Unescape if needed
         $videoUrl = str_replace('\/', '/', $videoUrl);
         
-        echo json_encode([
+        $vj = json_encode([
             'success' => true,
             'videoUrl' => $videoUrl,
             'allUrls' => array_values($allUrls),
             'subtitles' => $subtitles,
             'source' => 'prehraj.to proxy'
         ]);
+        wflixVideoCacheWrite($vcFile, $vj);
+        echo $vj;
     } else {
         echo json_encode([
             'success' => false,

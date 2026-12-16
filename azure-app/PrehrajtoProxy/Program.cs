@@ -46,7 +46,7 @@ builder.Services.AddHttpClient("prehraj", c =>
     // Spojení na CDN držíme déle než výchozí 2 minuty. Seekování posílá několik Range
     // dotazů za sebou a bez toho by každý začínal novým TLS handshake (režie navíc).
     PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-    ConnectCallback = ConnectPreferIpv4,
+    ConnectCallback = builder.Environment.IsDevelopment() ? ConnectPreferIpv4 : ConnectPublicOnly,
 });
 
 // Klient pro přeposílání videa (/api/stream): bez dekomprese (Range musí sedět na bajty souboru)
@@ -64,19 +64,34 @@ builder.Services.AddHttpClient("prehraj-stream", c =>
     AllowAutoRedirect = true,
     AutomaticDecompression = DecompressionMethods.None,
     PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-    ConnectCallback = ConnectPreferIpv4,
+    ConnectCallback = builder.Environment.IsDevelopment() ? ConnectPreferIpv4 : ConnectPublicOnly,
 });
 
 // Některá CDN (třeba IPTV streamy) mají AAAA záznam, i když IPv6 v Azure nefunguje. .NET pak
 // čeká na IPv6 spojení, dokud nespadne timeout, a kanál se nenačte, i když IPv4 funguje hned.
 // Připojujeme se proto napřed na IPv4 a IPv6 zkoušíme jen jako záložní cestu.
-static async ValueTask<Stream> ConnectPreferIpv4(SocketsHttpConnectionContext ctx, CancellationToken ct)
+static ValueTask<Stream> ConnectPreferIpv4(SocketsHttpConnectionContext ctx, CancellationToken ct)
+    => ConnectCore(ctx, ct, publicOnly: false);
+
+// Odchozí spojení z klientů, které chodí na adresy z requestu (PHP proxy, titulky, stream): povolí jen
+// veřejné IP. Kontrola běží až nad přeloženými adresami při každém připojení, takže chrání i před
+// přesměrováním na interní adresu a DNS rebindingem.
+static ValueTask<Stream> ConnectPublicOnly(SocketsHttpConnectionContext ctx, CancellationToken ct)
+    => ConnectCore(ctx, ct, publicOnly: true);
+
+static async ValueTask<Stream> ConnectCore(SocketsHttpConnectionContext ctx, CancellationToken ct, bool publicOnly)
 {
     var host = ctx.DnsEndPoint.Host;
     var port = ctx.DnsEndPoint.Port;
     var addrs = IPAddress.TryParse(host, out var literal)
         ? new[] { literal }
         : await Dns.GetHostAddressesAsync(host, ct);
+
+    if (publicOnly)
+    {
+        addrs = addrs.Where(IsPublicIp).ToArray();
+        if (addrs.Length == 0) throw new IOException("Cílová adresa není povolená: " + host);
+    }
 
     var ordered = addrs.Where(a => a.AddressFamily == AddressFamily.InterNetwork)
                        .Concat(addrs.Where(a => a.AddressFamily != AddressFamily.InterNetwork));
@@ -684,7 +699,7 @@ async Task<(bool ok, string body, List<string> errors)> PacedFirstWorking(
 // Když některý zdroj vrátil 429, klient dostane rateLimited + retryAfter a sám to za pár vteřin zkusí znovu.
 IResult AllFailed(List<string> errors)
 {
-    var rl = errors.Any(e => e.Contains("429"));
+    var rl = errors.Any(e => e.Contains("HTTP 429"));
     return Results.Json(new
     {
         success = false,
@@ -695,6 +710,7 @@ IResult AllFailed(List<string> errors)
         error = rl
             ? "Příliš mnoho požadavků na prehraj.to. Chvilku počkej a zkus to znovu."
             : "Všechny zdroje selhaly: " + string.Join(" | ", errors),
+        details = errors,   // jednotlivé chyby zvlášť (ladění / odznak v UI)
     });
 }
 
@@ -704,7 +720,9 @@ IResult AllFailed(List<string> errors)
 static bool IsValidProxyUrl(string? u) =>
     !string.IsNullOrWhiteSpace(u)
     && Uri.TryCreate(u, UriKind.Absolute, out var x)
-    && (x.Scheme == Uri.UriSchemeHttp || x.Scheme == Uri.UriSchemeHttps);
+    && (x.Scheme == Uri.UriSchemeHttp || x.Scheme == Uri.UriSchemeHttps)
+    && string.IsNullOrEmpty(x.UserInfo)
+    && !IsPrivateHost(x.Host);   // proxy z klienta nesmí mířit na interní síť (SSRF)
 
 static string[] EffectiveProxies(string[]? clientProxies, string[] serverProxies)
 {
@@ -742,7 +760,7 @@ var inflight = new ConcurrentDictionary<string, Lazy<Task<(bool ok, string body,
 
 async Task<(bool ok, string body, List<string> errors)> CachedFetch(
     IMemoryCache cache, string key, string scope, Func<string, TimeSpan> ttlFor,
-    Func<Task<(bool ok, string body, List<string> errors)>> fetch)
+    Func<Task<(bool ok, string body, List<string> errors)>> fetch, bool allowStale = true)
 {
     if (cache.TryGetValue(key, out string? hit) && !string.IsNullOrEmpty(hit))
     {
@@ -759,12 +777,12 @@ async Task<(bool ok, string body, List<string> errors)> CachedFetch(
             if (r.ok)
             {
                 cache.Set(key, r.body, ttlFor(r.body));
-                cache.Set("stale:" + key, r.body, TimeSpan.FromHours(6));
+                if (allowStale) cache.Set("stale:" + key, r.body, TimeSpan.FromHours(6));
                 WflixCache.Track(key, scope);
-                WflixCache.Track("stale:" + key, scope);
+                if (allowStale) WflixCache.Track("stale:" + key, scope);
                 return r;
             }
-            if (cache.TryGetValue("stale:" + key, out string? old) && !string.IsNullOrEmpty(old))
+            if (allowStale && cache.TryGetValue("stale:" + key, out string? old) && !string.IsNullOrEmpty(old))
             {
                 WflixCache.Hit();
                 return (true, old, r.errors);
@@ -947,18 +965,38 @@ static string? CleanHeader(string? value)
 }
 
 // Relay nesmí být cesta do vnitřní sítě (localhost, 10.x, 192.168.x, ...).
-static bool IsPrivateHost(string host)
+// Veřejná adresa = ne loopback / privátní / link-local / CGNAT / multicast / ULA (včetně IPv4 v IPv6 zápisu).
+static bool IsPublicIp(IPAddress ip)
 {
-    if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
-    if (!IPAddress.TryParse(host, out var ip)) return false;
-    if (IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal) return true;
+    if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+    if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return false;
     var b = ip.GetAddressBytes();
-    if (b.Length != 4) return false;
-    return b[0] == 10
+    if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+    {
+        if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast) return false;
+        return (b[0] & 0xFE) != 0xFC;   // fc00::/7 (ULA)
+    }
+    return !(b[0] == 0 || b[0] == 10 || b[0] == 127 || b[0] >= 224
+        || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)      // CGNAT 100.64.0.0/10
+        || (b[0] == 169 && b[1] == 254)                    // link-local (cloud metadata)
         || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
         || (b[0] == 192 && b[1] == 168)
-        || (b[0] == 169 && b[1] == 254)
-        || b[0] == 0 || b[0] >= 224;
+        || (b[0] == 192 && b[1] == 0 && b[2] == 0)
+        || (b[0] == 198 && (b[1] == 18 || b[1] == 19)));
+}
+
+// Rychlá kontrola podle zápisu hostitele (IP literály a zjevně interní jména). Skutečnou ochranu
+// (překlad DNS, přesměrování, rebinding) dělá ConnectPublicOnly při každém připojení.
+static bool IsPrivateHost(string host)
+{
+    host = (host ?? "").Trim().TrimEnd('.');
+    if (host.Length == 0) return true;
+    if (IPAddress.TryParse(host, out var ip)) return !IsPublicIp(ip);
+    if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
+        || host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase)) return true;
+    return !host.Contains('.');   // jednoslovné jméno (intranet)
 }
 
 // ------------------------------------------------------------------ /api/search
@@ -1781,7 +1819,7 @@ app.MapGet("/api/subtitles", async (string url, IHttpClientFactory f, HttpContex
 }).RequireRateLimiting("subs");
 
 // ------------------------------------------------------------------ /api/proxy  (extract video URL)
-app.MapGet("/api/proxy", async (string url, string? source, string[]? proxy, IHttpClientFactory f) =>
+app.MapGet("/api/proxy", async (string url, string? source, string[]? proxy, IHttpClientFactory f, IMemoryCache cache) =>
 {
     if (string.IsNullOrEmpty(url))
         return Results.BadRequest(new { success = false, error = "Missing url parameter" });
@@ -1810,16 +1848,23 @@ app.MapGet("/api/proxy", async (string url, string? source, string[]? proxy, IHt
     // Jen PHP proxy servery, zkoušené postupně. 2xx s normální odpovědí = vyhrává;
     // 429/403/5xx nebo {"success":false} = prohra a bere se další zdroj.
     var query = $"url={Uri.EscapeDataString(url)}&source={Uri.EscapeDataString(src)}";
-    var sources = OrderedProxies(EffectiveProxies(proxy, proxyPool.Current))
+    var videoProxies = EffectiveProxies(proxy, proxyPool.Current);
+    var sources = OrderedProxies(videoProxies)
         .Select(p => ProxySource(f, p, query, 30, g => lastGoodProxy = g)).ToArray();
 
-
-    var (ok, body, errors) = await FirstWorking(sources);
+    // Odkaz na video je podepsaný na hodiny a stejná stránka se otevírá opakovaně (znovu klik, víc diváků).
+    // Krátká sdílená cache šetří PHP proxy i zdroje. Cachuje se jen úspěch a bez "stale" kopie:
+    // prošlý odkaz by byl horší než poctivá chyba.
+    var videoKey = "video:" + src + ":" + CacheScope(videoProxies) + ":"
+                   + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)));
+    var (ok, body, errors) = await CachedFetch(cache, videoKey, "cdn", _ => TimeSpan.FromMinutes(2),
+        () => FirstWorking(sources), allowStale: false);
     if (!ok)
         return Results.Json(new
         {
             success = false,
             error = "Všechny zdroje selhaly: " + string.Join(" | ", errors),
+            details = errors,
             hint = "Page might require JavaScript or different parsing"
         });
     return Results.Content(body, "application/json");
