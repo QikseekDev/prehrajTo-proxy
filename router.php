@@ -93,6 +93,21 @@ function isValidProxyUrl($u) {
     return $host !== null && in_array($scheme, ['http', 'https'], true);
 }
 
+// Proxy z klienta (?proxy=) musí mířit na veřejný server: žádné přihlašovací údaje v URL,
+// žádné privátní/loopback adresy a hostnames, které se na ně překládají (ochrana proti SSRF).
+function isPublicProxyUrl($u) {
+    if (!isValidProxyUrl($u)) return false;
+    $p = parse_url($u);
+    if (isset($p['user']) || isset($p['pass'])) return false;
+    $host = strtolower($p['host']);
+    $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : gethostbynamel($host);
+    if (!$ips) return false;
+    foreach ($ips as $ip) {
+        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return false;
+    }
+    return true;
+}
+
 // $_GET['proxy'] drží jen poslední hodnotu (PHP sloučí opakované klíče), takže
 // seznam čteme ručně z raw query stringu - appka posílá &proxy=a&proxy=b&proxy=c.
 function clientProxyList() {
@@ -107,7 +122,7 @@ function clientProxyList() {
 }
 
 function effectiveProxies($serverProxies) {
-    $client = array_values(array_unique(array_filter(clientProxyList(), 'isValidProxyUrl')));
+    $client = array_values(array_unique(array_filter(clientProxyList(), 'isPublicProxyUrl')));
     if (count($client) > 0) return $client;
     return array_values(array_unique(array_filter($serverProxies, 'isValidProxyUrl')));
 }
