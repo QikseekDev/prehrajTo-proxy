@@ -584,6 +584,27 @@ static Func<CancellationToken, Task<(int status, string body, string? err)>> Pro
 // 2xx + neprázdné tělo + není JSON chyba. Žádný závod - teprve když zdroj selže
 // (timeout, chyba, 429, ...), jde se na další. Výsledek je tak vždy z prvního funkčního
 // zdroje a funkční server se nezatěžuje souběžnými dotazy.
+static string FailReason(int status, string body, string? err)
+{
+    if (err != null) return err;
+    var t = (body ?? "").TrimStart();
+    if (t.Length > 0 && t[0] == '{')
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(t);
+            if (d.RootElement.ValueKind == JsonValueKind.Object
+                && d.RootElement.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String)
+            {
+                var msg = e.GetString();
+                if (!string.IsNullOrWhiteSpace(msg)) return $"HTTP {status}: {msg}";
+            }
+        }
+        catch (JsonException) { }
+    }
+    return $"HTTP {status}";
+}
+
 static async Task<(bool ok, string body, List<string> errors)> FirstWorking(
     Func<CancellationToken, Task<(int status, string body, string? err)>>[] sources,
     CancellationToken ct = default)
@@ -598,7 +619,7 @@ static async Task<(bool ok, string body, List<string> errors)> FirstWorking(
         catch (Exception ex) { errors.Add(ex.Message); continue; }
         if (r.err == null && Is2xx(r.status) && r.body.Length > 0 && IsGoodBody(r.body))
             return (true, r.body, errors);
-        errors.Add(r.err ?? $"HTTP {r.status}");
+        errors.Add(FailReason(r.status, r.body, r.err));
     }
     return (false, "", errors);
 }
@@ -651,7 +672,7 @@ async Task<(bool ok, string body, List<string> errors)> PacedFirstWorking(
             if (r.err == null && Is2xx(r.status) && r.body.Length > 0 && IsGoodBody(r.body))
                 return (true, r.body, errors);
 
-            errors.Add(r.err ?? $"HTTP {r.status}");
+            errors.Add(FailReason(r.status, r.body, r.err));
             if (r.status != 429) break;   // vadný server -> další proxy
             if (attempt + 1 < 2) await Task.Delay(TimeSpan.FromSeconds(20), ct);
         }
