@@ -107,7 +107,7 @@ function wflixAllowedSourceUrl($source, $url) {
     $scheme = strtolower((string)parse_url((string)$url, PHP_URL_SCHEME));
     if (!in_array($scheme, ['http', 'https'], true) || $host === '') return false;
     if ($source === 'prehrajto') return $host === 'prehraj.to' || substr($host, -11) === '.prehraj.to';
-    if ($source === 'bombuj') return $host === 'bombuj.si' || substr($host, -9) === '.bombuj.si';
+    if ($source === 'bombuj') return $host === 'bombuj.si' || substr($host, -10) === '.bombuj.si';
     if ($source === 'sledujteto') return $host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz';
     if ($source === 'hellspy') return $host === 'hellspy.to' || substr($host, -11) === '.hellspy.to';
     if ($source === 'fastshare') return $host === 'fastshare.cz' || substr($host, -13) === '.fastshare.cz' || $host === 'fastshare.cloud' || substr($host, -16) === '.fastshare.cloud';
@@ -661,13 +661,56 @@ function resolveSourceVideo($source, $url) {
         $all = [];
         if (preg_match_all('#https?://[^"\'<>\s]+\.(?:m3u8|mp4)[^"\'<>\s]*#i', $html, $am)) $all = array_values(array_unique($am[0]));
         $videoUrl = !empty($all) ? $all[0] : null;
+        $subs = [];
+        $apiErr = null;
+        // Stream už v HTML není: stránka ho vyzobne přes JS (player-jwplayer) -
+        // init(<interní id>, '<mirror>/player/index/sledujteto/', ...) a pak POST <mirror>/api/web/file/<id>/link.
+        // Pozor: interní id v init() NENÍ číslo z URL (/file/81266/...).
+        if ($videoUrl === null && preg_match('#init\(\s*(\d+)\s*,\s*[\'"](https?://[^\'"/]+)/player/index/sledujteto/?[\'"]#i', $html, $im)) {
+            $fileId = $im[1]; $mirror = $im[2];
+            $ch = curl_init();
+            curl_setopt_array($ch, [
+                CURLOPT_URL => $mirror . '/api/web/file/' . $fileId . '/link',
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => '{}',
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_TIMEOUT => 25,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_ENCODING => '',
+                CURLOPT_HTTPHEADER => [
+                    'Accept: application/json, text/plain, */*',
+                    'Content-Type: application/json;charset=UTF-8',
+                    'Origin: https://' . $base,
+                    'Referer: ' . $url,
+                ],
+            ]);
+            $lb = curl_exec($ch); $lc = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $le = curl_error($ch);
+            curl_close($ch);
+            if ($le || $lc < 200 || $lc >= 300) {
+                $apiErr = 'link API: ' . ($le ?: "HTTP $lc");
+            } else {
+                $ld = json_decode((string)$lb, true);
+                $dd = (is_array($ld) && isset($ld['data']) && is_array($ld['data'])) ? $ld['data'] : [];
+                if (!empty($dd['video_url'])) $videoUrl = (string)$dd['video_url'];
+                elseif (!empty($dd['hash'])) $videoUrl = $mirror . '/player/index/sledujteto/' . $dd['hash'];
+                else $apiErr = 'link API: bez hash (soubor smazaný nebo vyžaduje přihlášení)';
+                if ($videoUrl !== null) {
+                    $all[] = $videoUrl;
+                    if (!empty($dd['subtitles']) && is_array($dd['subtitles'])) $subs = $dd['subtitles'];
+                }
+            }
+        }
         return [
             'success' => $videoUrl !== null,
             'videoUrl' => $videoUrl ?: $url,
             'pageUrl' => $url,
             'allUrls' => $all,
-            'subtitles' => wflixSubtitles($html),
+            'subtitles' => !empty($subs) ? $subs : wflixSubtitles($html),
             'source' => 'sledujteto',
+            'error' => $videoUrl ? null : ('Sledujteto: stream nenalezen' . ($apiErr ? " ($apiErr)" : '')),
             'hint' => $videoUrl ? null : 'Sledujteto může vyžadovat přihlášení/premium nebo načítat stream přes JavaScript; přímá URL nebyla nalezena.',
         ];
     }
@@ -1218,7 +1261,7 @@ function handleVideo($source = 'prehrajto') {
         // If an explicit source wasn't meaningful, try to infer from URL host for convenience.
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));
         $inferred = $source;
-        if ($host === 'bombuj.si' || substr($host, -9) === '.bombuj.si') $inferred = 'bombuj';
+        if ($host === 'bombuj.si' || substr($host, -10) === '.bombuj.si') $inferred = 'bombuj';
         elseif ($host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz') $inferred = 'sledujteto';
         elseif ($host === 'hellspy.to' || substr($host, -11) === '.hellspy.to') $inferred = 'hellspy';
         elseif ($host === 'fastshare.cz' || substr($host, -13) === '.fastshare.cz' || substr($host, -16) === '.fastshare.cloud') $inferred = 'fastshare';
