@@ -1,7 +1,7 @@
 # Zdroje obsahu: co appka umí a co je jen katalog
 
-Wflix umí pět webů: **prehraj.to** (přes PHP proxy), **bombuj.si**, **sledujteto.cz**,
-**hellspy.to** a **fastshare.cz**. Všechny kromě prehraj.to jedou přes
+Wflix umí čtyři weby: **prehraj.to** (přes PHP proxy), **bombuj.si**, **sledujteto.cz** a
+**fastshare.cz**. Všechny kromě prehraj.to jedou přes
 veřejná JSON rozhraní a jsou součástí „vrstvy jedna“ – hledají se souběžně při
 „Více výsledků“ (`source=all`), žádný z nich není fallback jiného.
 
@@ -20,13 +20,10 @@ dokument je jejich katalog: co to je, jaký má veřejný web a co by zapojení 
 | Přehraj.to | `prehraj.to` | HTML stránka hledání | bez účtu, geoblokace mimo ČR | **podporováno** – `searchPrehraj`, `resolveSourceVideo` + `Meta/*` |
 | Sledujteto | `sledujteto.cz` | `/api/web/videos` | bez účtu pro hledání, Premium pro plné přehrávání | **podporováno** – `searchSledujteto` |
 | Bombuj | `bombuj.si` | autocomplete z `uvod.php` | bez účtu | **podporováno** – `searchBombuj` |
-| HellSpy | `hellspy.to` | `api.hellspy.to/gw/search`, `gw/video/<id>/<hash>/download` (302) | bez účtu a tokenu | **podporováno** – `searchHellspy`, `parseHellspyBody`; při 429 se zdroj přeskočí |
 | FastShare | `fastshare.cz` | `api/api_kodi.php?process=search` | hledání bez účtu, přehrávání někdy s účtem | **podporováno** – `searchFastshare` |
 
 Přepínač zdrojů je v adminu (Zdroje) a v API (`source` parametr, `only=...` pro `all`);
 appka nevolá žádný z těch webů přímo z Azure, všechny jdou přes PHP proxy (česká IP).
-HellSpy vrací jen soubory (`GWSearchVideo`), ne katalog filmů – proto se v UI zobrazují
-jako běžné položky se zdrojem `hellspy` a přehrávají se z podepsané CDN adresy.
 
 ## 2. Zdroje z Nokturna, které appka neumí
 
@@ -58,7 +55,6 @@ whitelist a nový zdroj se musí přidat vědomě.
 ## 4. Odkazy
 
 - Nokturno (Kodi/HA přehrávač, katalog zdrojů): https://github.com/nokturno-app/plugin.video.nokturno
-- HellSpy veřejné rozhraní: https://api.hellspy.to/gw/search?query=matrix
 - FastShare API pro Kodi: https://fastshare.cz/api/api_kodi.php
 - Přehraj.to scraper jako inspirace: https://github.com/thetedotgg/prehrajto-scraper
 - Co všechno se z výzkumu integrovalo: [EXPANSION.md](EXPANSION.md)

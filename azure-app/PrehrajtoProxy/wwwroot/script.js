@@ -1260,6 +1260,7 @@
         });
 
         function goHome() {
+            searchToken++; // rozběhnuté hledání už nic nepřekreslí
             stopVideo();
             hideStatus();
             currentResults = [];
@@ -1984,8 +1985,8 @@
         }, true);
 
         // Výchozí první linie (bez bombuj a sledujteto); „Více výsledků“ přidá i tyto zdroje.
-        const MERGE_SOURCES_LINE1 = ['prehrajto', 'hellspy', 'fastshare'];
-        const MERGE_SOURCES_ALL = ['prehrajto', 'sledujteto', 'bombuj', 'hellspy', 'fastshare'];
+        const MERGE_SOURCES_LINE1 = ['prehrajto', 'fastshare'];
+        const MERGE_SOURCES_ALL = ['prehrajto', 'sledujteto', 'bombuj', 'fastshare'];
 
         function movieDedupeKey(m) {
             const url = String((m && m.url) || '');
@@ -2016,6 +2017,12 @@
                 if (!currentResults.length) return;
                 const movies = catItem ? rankMovies(catItem, currentResults.slice()) : currentResults.slice();
                 displayResults(movies, query);
+                // otevřený seriál dostane i epizody z později doběhlých zdrojů
+                const open = activeSeries && findSeries(activeSeries.key);
+                if (open) {
+                    activeSeries = open;
+                    refreshSeriesPage();
+                }
                 const left = list.length - answered;
                 if (left > 0) resultsInfo.textContent += ` · načítám další zdroje (${left})…`;
             };
@@ -2074,8 +2081,8 @@
                     ? createSeriesCard(entry.series)
                     : createResultCard(entry.movie));
             });
-
-            showSection('results');
+            // Sekci nepřepínáme: zdroje dobíhají postupně a uživatel už může mít
+            // otevřené video nebo seriál. Na výsledky přepíná searchMovies().
         }
 
         // ===== Přehrávání =====
@@ -4075,7 +4082,7 @@
                         <label for="searchMergeToggle">Více výsledků</label>
                         <label class="switch"><input type="checkbox" id="searchMergeToggle"><span></span></label>
                     </div>
-                    <div class="set-hint">Vypnuto (výchozí): hledá se na Prehraj.to, HellSpy a FastShare najednou (bez Bombuj a Sledujteto). Zapnuto: přidají se i Bombuj a Sledujteto. Když jeden zdroj selže, použijí se ostatní; chyba se zobrazí jen když selžou všechny.</div>
+                    <div class="set-hint">Vypnuto (výchozí): hledá se na Prehraj.to a FastShare najednou (bez Bombuj a Sledujteto). Zapnuto: přidají se i Bombuj a Sledujteto. Když jeden zdroj selže, použijí se ostatní; chyba se zobrazí jen když selžou všechny.</div>
 
                     <h2>Titulky</h2>
                     <div class="set-row">

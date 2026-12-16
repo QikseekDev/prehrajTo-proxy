@@ -45,8 +45,6 @@ public sealed class SourcesConfig
     public bool Prehrajto { get; set; } = true;
     public bool Sledujteto { get; set; } = true;
     public bool Bombuj { get; set; } = true;
-    /// <summary>HellSpy - veřejné api.hellspy.to/gw/ (bez účtu).</summary>
-    public bool Hellspy { get; set; } = true;
     /// <summary>FastShare - veřejné hledání přes api_kodi.php.</summary>
     public bool Fastshare { get; set; } = true;
     /// <summary>Automatický fallback prehrajto -> sledujteto při prázdném výsledku/chybě.</summary>
@@ -59,7 +57,6 @@ public sealed class SourcesConfig
         Prehrajto ? "prehrajto" : null,
         Sledujteto ? "sledujteto" : null,
         Bombuj ? "bombuj" : null,
-        Hellspy ? "hellspy" : null,
         Fastshare ? "fastshare" : null,
     }.Where(x => x != null).Select(x => x!).ToArray();
 
@@ -71,7 +68,6 @@ public sealed class SourcesConfig
         "prehrajto" => Prehrajto,
         "sledujteto" => Sledujteto,
         "bombuj" => Bombuj,
-        "hellspy" => Hellspy,
         "fastshare" => Fastshare,
         _ => false,
     };

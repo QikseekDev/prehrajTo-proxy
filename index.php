@@ -99,7 +99,6 @@ function wflixSource($s) {
         'prehraj' => 'prehrajto', 'prehrajto' => 'prehrajto', 'prehraj.to' => 'prehrajto',
         'bombuj' => 'bombuj', 'bombuj.si' => 'bombuj',
         'sledujteto' => 'sledujteto', 'sledujteto.cz' => 'sledujteto', 'old.sledujteto.cz' => 'sledujteto',
-        'hellspy' => 'hellspy', 'hellspy.to' => 'hellspy',
         'fastshare' => 'fastshare', 'fastshare.cz' => 'fastshare', 'fastshare.cloud' => 'fastshare',
         'all' => 'all', 'merge' => 'all', 'both' => 'all', 'prehrajto+sledujteto' => 'all',
     ];
@@ -113,31 +112,8 @@ function wflixAllowedSourceUrl($source, $url) {
     if ($source === 'prehrajto') return $host === 'prehraj.to' || substr($host, -11) === '.prehraj.to';
     if ($source === 'bombuj') return $host === 'bombuj.si' || substr($host, -10) === '.bombuj.si';
     if ($source === 'sledujteto') return $host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz';
-    if ($source === 'hellspy') return $host === 'hellspy.to' || substr($host, -11) === '.hellspy.to';
     if ($source === 'fastshare') return $host === 'fastshare.cz' || substr($host, -13) === '.fastshare.cz' || $host === 'fastshare.cloud' || substr($host, -16) === '.fastshare.cloud';
     return false;
-}
-
-/**
- * Cíl přesměrování bez jeho následování. HellSpy vydává odkaz na soubor právě takhle:
- * gw/video/<id>/<hash>/download odpoví 302 na podepsanou CDN adresu.
- */
-function wflixRedirectUrl($url, $timeout = 25) {
-    $ch = curl_init();
-    curl_setopt_array($ch, [
-        CURLOPT_URL => $url,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_TIMEOUT => $timeout,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        CURLOPT_SSL_VERIFYPEER => false,
-    ]);
-    curl_exec($ch);
-    $loc = (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-    curl_close($ch);
-    $loc = trim($loc);
-    return ($loc === '' || !preg_match('#^https?://#i', $loc)) ? null : $loc;
 }
 
 function wflixHttpGet($url, $timeout = 30, $headers = []) {
@@ -368,62 +344,13 @@ function searchSledujteto($query, $page = 1) {
 // fashion and deduplicates. Individual source failures are ignored; an error is returned only
 // when all sources fail or produce no usable results.
 /**
- * HellSpy - veřejné rozhraní api.hellspy.to/gw/ (bez účtu a bez tokenu). Berou se jen
- * objekty typu GWSearchVideo; odkaz na soubor je přesměrování na podepsanou CDN adresu,
- * takže skutečná URL se dohrává až v resolveSourceVideo().
- */
-function parseHellspyBody($body) {
-    $d = json_decode((string)$body, true);
-    if (!is_array($d)) return ['error' => 'HellSpy: neplatná odpověď', 'movies' => []];
-    $items = isset($d['items']) && is_array($d['items']) ? $d['items'] : [];
-    $movies = [];
-    foreach ($items as $it) {
-        if (!is_array($it)) continue;
-        if (isset($it['objectType']) && $it['objectType'] !== 'GWSearchVideo') continue;
-        $hash = isset($it['fileHash']) ? trim((string)$it['fileHash']) : '';
-        $id = isset($it['id']) ? trim((string)$it['id']) : '';
-        if ($hash === '' || $id === '') continue;
-        $title = trim(html_entity_decode((string)(isset($it['title']) ? $it['title'] : ''), ENT_QUOTES, 'UTF-8'));
-        if ($title === '') continue;
-        $thumb = '';
-        if (!empty($it['thumbs']) && is_array($it['thumbs'])) {
-            foreach ($it['thumbs'] as $t) {
-                if (is_string($t) && $t !== '') { $thumb = $t; break; }
-            }
-        }
-        $year = '';
-        if (preg_match('/[-(](\d{4})[)-]/u', $title, $ym)) $year = $ym[1];
-        $movies[] = [
-            'url' => 'https://api.hellspy.to/gw/video/' . rawurlencode($id) . '/' . rawurlencode($hash) . '/download',
-            'title' => $title,
-            'thumbnail' => $thumb,
-            'year' => $year,
-            'source' => 'hellspy',
-        ];
-        if (count($movies) >= 30) break;
-    }
-    return ['error' => null, 'movies' => $movies];
-}
-
-function searchHellspy($query, $page = 1) {
-    $limit = 40;
-    $offset = (max(1, (int)$page) - 1) * $limit;
-    $url = 'https://api.hellspy.to/gw/search?query=' . rawurlencode($query) . '&limit=' . $limit . '&offset=' . $offset;
-    list($c, $body, $e) = wflixHttpGet($url, 15, ['Accept: application/json']);
-    if ($e) return ['error' => 'HellSpy: ' . $e, 'movies' => []];
-    if ($c === 429) return ['error' => 'HellSpy: dočasně omezuje požadavky (HTTP 429)', 'status' => 429, 'movies' => []];
-    if ($c < 200 || $c >= 300) return ['error' => 'HellSpy HTTP: ' . $c, 'status' => $c, 'movies' => []];
-    return parseHellspyBody($body);
-}
-
-/**
  * FastShare - veřejné `api_kodi.php`.
  * Hledání je veřejné (bez účtu), stahování může účet vyžadovat. `download_url` vede
  * přímo na soubor (*.fastshare.cloud), takže resolveSourceVideo() nic dalšího scrapovat nemusí.
  */
 function fastshareSearchUrl($query, $page) {
     return 'https://fastshare.cz/api/api_kodi.php?process=search&term=' . rawurlencode($query)
-        . '&pagination=' . max(1, (int)$page) . '&adult=false';
+        . '&pagination=30&page=' . max(1, (int)$page) . '&adult=false';
 }
 
 function parseFastshareBody($body) {
@@ -454,7 +381,7 @@ function parseFastshareBody($body) {
 }
 
 function wflixSourceLabel($source) {
-    $labels = ['prehrajto' => 'Prehraj.to', 'sledujteto' => 'Sledujteto', 'bombuj' => 'Bombuj', 'hellspy' => 'HellSpy', 'fastshare' => 'FastShare'];
+    $labels = ['prehrajto' => 'Prehraj.to', 'sledujteto' => 'Sledujteto', 'bombuj' => 'Bombuj', 'fastshare' => 'FastShare'];
     return isset($labels[$source]) ? $labels[$source] : $source;
 }
 
@@ -511,7 +438,6 @@ function searchAll($query, $page = 1) {
     ]);
     // Vrstva jedna: veřejná JSON rozhraní dalších katalogů. Bez účtu, takže jdou vždy.
     $extra = [
-        'hellspy' => 'https://api.hellspy.to/gw/search?query=' . rawurlencode($query) . '&limit=40',
         'fastshare' => fastshareSearchUrl($query, $page),
     ];
     $extraHandles = [];
@@ -543,7 +469,6 @@ function searchAll($query, $page = 1) {
         if ($extraErr) $extraResults[$key] = ['error' => wflixSourceLabel($key) . ': ' . $extraErr, 'movies' => []];
         elseif ($extraCode === 429) $extraResults[$key] = ['error' => wflixSourceLabel($key) . ': HTTP 429', 'status' => 429, 'movies' => []];
         elseif ($extraCode < 200 || $extraCode >= 300) $extraResults[$key] = ['error' => wflixSourceLabel($key) . ' HTTP: ' . $extraCode, 'status' => $extraCode, 'movies' => []];
-        elseif ($key === 'hellspy') $extraResults[$key] = parseHellspyBody($extraBody);
         else $extraResults[$key] = parseFastshareBody($extraBody);
     }
     curl_close($ch1); curl_close($ch2); curl_close($ch3); curl_multi_close($mh);
@@ -634,7 +559,7 @@ function searchAll($query, $page = 1) {
     }
     $merged = wflixDedupMovies($allMovies);
     $err = (!empty($merged) || empty($errs)) ? null : implode(' | ', $errs);
-    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj', 'hellspy', 'fastshare'], 'errors' => $errs];
+    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj', 'fastshare'], 'errors' => $errs];
 }
 
 function resolveSourceVideo($source, $url) {
@@ -718,18 +643,6 @@ function resolveSourceVideo($source, $url) {
             'hint' => $videoUrl ? null : 'Sledujteto může vyžadovat přihlášení/premium nebo načítat stream přes JavaScript; přímá URL nebyla nalezena.',
         ];
     }
-    if ($source === 'hellspy') {
-        $link = wflixRedirectUrl($url, 25);
-        return [
-            'success' => $link !== null,
-            'videoUrl' => $link ? $link : $url,
-            'pageUrl' => $url,
-            'allUrls' => $link ? [$link] : [],
-            'subtitles' => [],
-            'source' => 'hellspy',
-            'hint' => $link ? null : 'HellSpy nevrátil odkaz na soubor (může být 429, smazaný soubor nebo změna API).',
-        ];
-    }
     if ($source === 'fastshare') {
         // api_kodi.php vrací download_url rovnou na soubor; u některých souborů ale
         // přehrání vyžaduje přihlášený účet, pak se místo dat načte přihlašovací stránka.
@@ -784,7 +697,7 @@ function handleSearch($source = 'prehrajto') {
         echo json_encode([
             'success' => false,
             'error' => 'Missing search query (q parameter)',
-            'usage' => 'index.php?action=search&q=matrix&source=prehrajto|bombuj|sledujteto|hellspy|fastshare|all'
+            'usage' => 'index.php?action=search&q=matrix&source=prehrajto|bombuj|sledujteto|fastshare|all'
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }
@@ -801,8 +714,6 @@ function handleSearch($source = 'prehrajto') {
         $r = searchBombuj($query);
     } elseif ($source === 'sledujteto') {
         $r = searchSledujteto($query, $page);
-    } elseif ($source === 'hellspy') {
-        $r = searchHellspy($query, $page);
     } elseif ($source === 'fastshare') {
         $r = searchFastshare($query, $page);
     } elseif ($source === 'all') {
@@ -1228,7 +1139,7 @@ function handleStream() {
     
     // Povolený je jen veřejný http(s) cíl: buď známý zdroj/CDN (podle domény), nebo přímý odkaz na médium.
     // Dřív stačilo, aby URL kdekoli obsahovala "cdn", a šlo tak přeposlat libovolnou adresu (SSRF).
-    $streamHostOk = wflixHostMatches($url, ['premiumcdn.net', 'prehraj.to', 'prehrajto.cz', 'sledujteto.cz', 'hellspy.to', 'hellspy.cz', 'fastshare.cz', 'fastshare.cloud', 'bombuj.si']);
+    $streamHostOk = wflixHostMatches($url, ['premiumcdn.net', 'prehraj.to', 'prehrajto.cz', 'sledujteto.cz', 'fastshare.cz', 'fastshare.cloud', 'bombuj.si']);
     $isMediaUrl = (bool)preg_match('/\.(m3u8|mp4|ts)(\?|$)/i', $url);
     $safe = ($streamHostOk || $isMediaUrl) ? wflixFollowSafe($url) : null;
     if ($safe === null) {
@@ -1360,7 +1271,7 @@ function handleVideo($source = 'prehrajto') {
         echo json_encode([
             'success' => false,
             'error' => 'Missing url parameter',
-            'usage' => 'index.php?url=https://prehraj.to/video/...&source=prehrajto|bombuj|sledujteto|hellspy|fastshare'
+            'usage' => 'index.php?url=https://prehraj.to/video/...&source=prehrajto|bombuj|sledujteto|fastshare'
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }
@@ -1372,7 +1283,6 @@ function handleVideo($source = 'prehrajto') {
         $inferred = $source;
         if ($host === 'bombuj.si' || substr($host, -10) === '.bombuj.si') $inferred = 'bombuj';
         elseif ($host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz') $inferred = 'sledujteto';
-        elseif ($host === 'hellspy.to' || substr($host, -11) === '.hellspy.to') $inferred = 'hellspy';
         elseif ($host === 'fastshare.cz' || substr($host, -13) === '.fastshare.cz' || substr($host, -16) === '.fastshare.cloud') $inferred = 'fastshare';
         elseif ($host === 'prehraj.to' || substr($host, -11) === '.prehraj.to') $inferred = 'prehrajto';
         if (!wflixAllowedSourceUrl($inferred, $url)) {
