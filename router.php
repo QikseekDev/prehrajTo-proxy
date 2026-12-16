@@ -46,7 +46,7 @@ function isAllowedSourceUrl($source, $u) {
     $scheme = strtolower((string)parse_url((string)$u, PHP_URL_SCHEME));
     if (!$host || !in_array($scheme, ['http', 'https'], true)) return false;
     if ($source === 'prehrajto') return $host === 'prehraj.to' || substr($host, -11) === '.prehraj.to';
-    if ($source === 'bombuj') return $host === 'bombuj.si' || substr($host, -9) === '.bombuj.si';
+    if ($source === 'bombuj') return $host === 'bombuj.si' || substr($host, -10) === '.bombuj.si';
     if ($source === 'sledujteto') return $host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz';
     return isPrehrajUrl($u);
 }
@@ -667,7 +667,7 @@ switch ($path) {
         $source = wflixSource($_GET['source'] ?? 'prehrajto');
         if ($url === '') jsonError(['success' => false, 'error' => 'Missing url parameter']);
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));
-        if ($host === 'bombuj.si' || substr($host, -9) === '.bombuj.si') $source = 'bombuj';
+        if ($host === 'bombuj.si' || substr($host, -10) === '.bombuj.si') $source = 'bombuj';
         elseif ($host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz') $source = 'sledujteto';
         elseif ($host === 'prehraj.to' || substr($host, -11) === '.prehraj.to') $source = 'prehrajto';
         if (!isAllowedSourceUrl($source, $url)) jsonError(['success' => false, 'error' => 'URL is not allowed for the selected source']);
