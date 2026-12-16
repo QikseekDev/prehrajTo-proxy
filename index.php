@@ -511,7 +511,6 @@ function searchAll($query, $page = 1) {
     ]);
     // Vrstva jedna: veřejná JSON rozhraní dalších katalogů. Bez účtu, takže jdou vždy.
     $extra = [
-        'hellspy' => 'https://api.hellspy.to/gw/search?query=' . rawurlencode($query) . '&limit=40',
         'fastshare' => fastshareSearchUrl($query, $page),
     ];
     $extraHandles = [];
@@ -634,7 +633,7 @@ function searchAll($query, $page = 1) {
     }
     $merged = wflixDedupMovies($allMovies);
     $err = (!empty($merged) || empty($errs)) ? null : implode(' | ', $errs);
-    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj', 'hellspy', 'fastshare'], 'errors' => $errs];
+    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj', 'fastshare'], 'errors' => $errs];
 }
 
 function resolveSourceVideo($source, $url) {

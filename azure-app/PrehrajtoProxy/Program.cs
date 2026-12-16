@@ -489,7 +489,7 @@ static bool IsAllowedSourcePageUrl(string u) =>
     && IsAllowedHost(x.Host, "prehraj.to", "bombuj.si", "sledujteto.cz", "hellspy.to", "fastshare.cz", "fastshare.cloud");
 
 // Zdroje "první linie": rychlé výchozí hledání bez bombuj a sledujteto.
-string[] Line1Sources = { "prehrajto", "hellspy", "fastshare" };
+string[] Line1Sources = { "prehrajto", "fastshare" };
 
 static string NormalizeSource(string? s)
 {
