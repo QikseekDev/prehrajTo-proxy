@@ -981,7 +981,7 @@
             button.className = 'bombuj-suggest-item f';
             button.style.cssText = 'display:block;width:100%;padding:11px 12px;text-align:left;border:0;border-bottom:1px solid rgba(255,255,255,.12);background:transparent;color:inherit;font:inherit';
             button.textContent = movies[i].title;
-            button.addEventListener('click', (function (title) { return function () { $('searchInput').value = title; setSearchText(title); hideBombujSuggest(); doSearch(title); }; })(movies[i].title));
+            button.addEventListener('click', (function (title) { return function () { $('searchInput').value = title; setSearchText(title); hideBombujSuggest(); doSearch(title, false, 'bombuj'); }; })(movies[i].title));
             box.appendChild(button);
           }
           box.style.display = box.children.length ? 'block' : 'none';
@@ -1734,8 +1734,9 @@
       $('searchState').textContent = '';
       return;
     }
-    if (v.length < 2) return;
-    searchTimer = setTimeout(function () { doSearch(v, true); }, 700);
+    // Typing only drives the lightweight Bombuj autocomplete. Full searches are explicit
+    // (Enter / Hledat / TV keyboard confirmation), avoiding a broad request on every pause.
+    return;
   }
 
   function searchKey(k) {
@@ -1774,7 +1775,7 @@
     scheduleSearch(v);
   }
 
-  function doSearch(q, quiet) {
+  function doSearch(q, quiet, sourceOverride) {
     q = String(q || '').trim();
     clearTimeout(searchTimer);
     hideBombujSuggest();
@@ -1787,7 +1788,8 @@
     st.className = 'state show';
     st.textContent = 'Hledám „' + q + '“ …';
     if (!quiet) loading('Hledám „' + q + '“ …');
-    return apiJson('/api/search?q=' + encodeURIComponent(q) + (settings.searchMerge ? '&source=all' : '&source=line1')).then(function (d) {
+    var searchSource = sourceOverride || (settings.searchMerge ? 'all' : 'line1');
+    return apiJson('/api/search?q=' + encodeURIComponent(q) + '&source=' + encodeURIComponent(searchSource)).then(function (d) {
       if (!quiet) loading(null);
       if (token !== searchToken) return;          // mezitím se psalo dál
       if (!d) { showStateError(st, 'Server nevrátil platnou odpověď.'); return; }

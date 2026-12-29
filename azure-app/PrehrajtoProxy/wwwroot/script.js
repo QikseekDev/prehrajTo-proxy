@@ -1667,7 +1667,7 @@
             window.location.href = window.location.pathname;
         }
 
-        async function searchMovies() {
+        async function searchMovies(sourceOverride) {
             const query = searchInput.value.trim();
             searchBox.classList.toggle('has-text', query.length > 0);
             hideBombujSuggestions();
@@ -1700,7 +1700,7 @@
             resultsLoading(`Hledám „${query}" …`);
 
             try {
-                const sources = settings.searchMerge ? MERGE_SOURCES_ALL : MERGE_SOURCES_LINE1;
+                const sources = sourceOverride === 'bombuj' ? ['bombuj'] : (settings.searchMerge ? MERGE_SOURCES_ALL : MERGE_SOURCES_LINE1);
                 await searchMerged(query, sources, token);
             } catch (error) {
                 console.error('Search error:', error);
@@ -3855,7 +3855,7 @@
                             searchInput.value = movie.title;
                             searchBox.classList.add('has-text');
                             hideBombujSuggestions();
-                            searchMovies();
+                            searchMovies('bombuj');
                         });
                         bombujSuggest.appendChild(item);
                     });
