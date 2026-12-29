@@ -4,4 +4,3 @@
 http://wtzi.borec.cz/index.php
 http://wtzi.euweb.cz/index.php
 http://wtzi.chytrak.cz/index.php
-https://example.com
