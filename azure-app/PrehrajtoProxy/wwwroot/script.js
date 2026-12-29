@@ -3840,7 +3840,9 @@
                 item.className = 'bombuj-suggest-item';
                 item.textContent = movie.title;
                 item.addEventListener('click', () => {
-                    searchInput.value = movie.title;
+                    const cleanedTitle = cleanCsfdSearchTitle(movie.title);
+                    if (!cleanedTitle) return;
+                    searchInput.value = cleanedTitle;
                     searchBox.classList.add('has-text');
                     hideBombujSuggestions();
                     searchMovies('bombuj');

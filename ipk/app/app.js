@@ -982,8 +982,11 @@
               button.type = 'button';
               button.className = 'bombuj-suggest-item f';
               button.style.cssText = 'display:block;width:100%;padding:11px 12px;text-align:left;border:0;border-bottom:1px solid rgba(255,255,255,.12);background:transparent;color:inherit;font:inherit';
-              button.textContent = items[i].title;
-              button.addEventListener('click', (function (title) { return function () { $('searchInput').value = title; setSearchText(title); hideBombujSuggest(); doSearch(title, false, 'bombuj'); }; })(items[i].title));
+              var displayedTitle = String(items[i].title);
+              var searchTitle = displayedTitle.replace(/\([^)]*\)/g, ' ').split(/[.-]/, 1)[0].replace(/\s+/g, ' ').trim();
+              if (!searchTitle) continue;
+              button.textContent = displayedTitle;
+              button.addEventListener('click', (function (title) { return function () { $('searchInput').value = title; setSearchText(title); hideBombujSuggest(); doSearch(title, false, 'bombuj'); }; })(searchTitle));
               box.appendChild(button);
             }
             box.style.display = box.children.length ? 'block' : 'none';
