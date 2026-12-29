@@ -974,17 +974,58 @@
           if (request !== bombujSuggestRequest || String($('searchInput').value || '').replace(/\s+/g, ' ').trim() !== q) return;
           box.innerHTML = '';
           var movies = data && Array.isArray(data.movies) ? data.movies.slice(0, 7) : [];
-          for (var i = 0; i < movies.length; i++) {
-            if (!movies[i] || !movies[i].title) continue;
-            var button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'bombuj-suggest-item f';
-            button.style.cssText = 'display:block;width:100%;padding:11px 12px;text-align:left;border:0;border-bottom:1px solid rgba(255,255,255,.12);background:transparent;color:inherit;font:inherit';
-            button.textContent = movies[i].title;
-            button.addEventListener('click', (function (title) { return function () { $('searchInput').value = title; setSearchText(title); hideBombujSuggest(); doSearch(title, false, 'bombuj'); }; })(movies[i].title));
-            box.appendChild(button);
+          function renderBombujSuggestions(items) {
+            box.innerHTML = '';
+            for (var i = 0; i < items.length; i++) {
+              if (!items[i] || !items[i].title) continue;
+              var button = document.createElement('button');
+              button.type = 'button';
+              button.className = 'bombuj-suggest-item f';
+              button.style.cssText = 'display:block;width:100%;padding:11px 12px;text-align:left;border:0;border-bottom:1px solid rgba(255,255,255,.12);background:transparent;color:inherit;font:inherit';
+              button.textContent = items[i].title;
+              button.addEventListener('click', (function (title) { return function () { $('searchInput').value = title; setSearchText(title); hideBombujSuggest(); doSearch(title, false, 'bombuj'); }; })(items[i].title));
+              box.appendChild(button);
+            }
+            box.style.display = box.children.length ? 'block' : 'none';
           }
-          box.style.display = box.children.length ? 'block' : 'none';
+          if (movies.length) {
+            renderBombujSuggestions(movies);
+            return;
+          }
+          // ČSFD is strictly a fallback: it is queried only after Bombuj has no suggestions.
+          var csfdPath = '/api/meta/search?q=' + encodeURIComponent(q);
+          function requestCsfd(index, lastError) {
+            var servers = getServers();
+            if (index >= servers.length) return Promise.reject(lastError || new Error('Server neodpovídá'));
+            return fetch(url(csfdPath, servers[index]), opts).then(function (r) {
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              if (servers[index] !== settings.server) setActiveServer(servers[index]);
+              return r.json();
+            }).catch(function (err) {
+              if (err && err.name === 'AbortError') throw err;
+              if (index + 1 < servers.length && shouldTryFallback(err)) return requestCsfd(index + 1, err);
+              throw err;
+            });
+          }
+          requestCsfd(0, null).then(function (result) {
+            if (request !== bombujSuggestRequest || String($('searchInput').value || '').replace(/\s+/g, ' ').trim() !== q) return;
+            var titles = result && Array.isArray(result.results) ? result.results.slice(0, 7) : [];
+            box.innerHTML = '';
+            for (var i = 0; i < titles.length; i++) {
+              if (!titles[i] || !titles[i].title) continue;
+              var displayedTitle = String(titles[i].title);
+              var searchTitle = displayedTitle.replace(/\([^)]*\)/g, ' ').split(/[.-]/, 1)[0].replace(/\s+/g, ' ').trim();
+              if (!searchTitle) continue;
+              var button = document.createElement('button');
+              button.type = 'button';
+              button.className = 'bombuj-suggest-item f csfd-suggest-item';
+              button.style.cssText = 'display:block;width:100%;padding:11px 12px;text-align:left;border:0;border-bottom:1px solid rgba(255,255,255,.12);background:transparent;color:inherit;font:inherit';
+              button.textContent = displayedTitle;
+              button.addEventListener('click', (function (label, query) { return function () { $('searchInput').value = label; setSearchText(label); hideBombujSuggest(); doSearch(query, false, 'bombuj'); }; })(displayedTitle, searchTitle));
+              box.appendChild(button);
+            }
+            box.style.display = box.children.length ? 'block' : 'none';
+          }).catch(function (err) { if (!err || err.name !== 'AbortError') { if (request === bombujSuggestRequest) box.style.display = 'none'; } });
         })
         .catch(function (err) { if (!err || err.name !== 'AbortError') hideBombujSuggest(); });
     }, 550);
