@@ -3811,7 +3811,7 @@
         bombujSuggest.className = 'bombuj-suggest';
         bombujSuggest.hidden = true;
         bombujSuggest.setAttribute('role', 'listbox');
-        bombujSuggest.style.cssText = 'position:absolute;z-index:1000;top:100%;left:0;right:0;max-height: min(52vh, 360px);overflow:auto;background:var(--panel, #181818);border:1px solid var(--border, #333);border-radius:0 0 12px 12px;box-shadow:0 12px 28px rgba(0,0,0,.35)';
+        bombujSuggest.style.cssText = 'position:absolute;z-index:1000;top:calc(100% + 7px);left:0;right:0;';
         searchBox.style.position = 'relative';
         searchBox.appendChild(bombujSuggest);
         let bombujSuggestTimer = 0;
@@ -3837,7 +3837,7 @@
                 const item = document.createElement('button');
                 item.type = 'button';
                 item.setAttribute('role', 'option');
-                item.style.cssText = 'display:block;width:100%;padding:11px 14px;text-align:left;border:0;border-bottom:1px solid rgba(128,128,128,.18);background:transparent;color:inherit;font:inherit;cursor:pointer';
+                item.className = 'bombuj-suggest-item';
                 item.textContent = movie.title;
                 item.addEventListener('click', () => {
                     searchInput.value = movie.title;
@@ -3859,11 +3859,17 @@
                 const results = Array.isArray(data.results) ? data.results : [];
                 const movies = results.filter(movie => movie && typeof movie.title === 'string' && movie.title.trim()).slice(0, 7);
                 bombujSuggest.replaceChildren();
+                if (movies.length) {
+                    const label = document.createElement('div');
+                    label.className = 'bombuj-suggest-label';
+                    label.textContent = 'ČSFD';
+                    bombujSuggest.appendChild(label);
+                }
                 movies.forEach(movie => {
                     const item = document.createElement('button');
                     item.type = 'button';
                     item.setAttribute('role', 'option');
-                    item.style.cssText = 'display:block;width:100%;padding:11px 14px;text-align:left;border:0;border-bottom:1px solid rgba(128,128,128,.18);background:transparent;color:inherit;font:inherit;cursor:pointer';
+                    item.className = 'bombuj-suggest-item';
                     item.textContent = movie.title;
                     item.addEventListener('click', () => {
                         const cleanedTitle = cleanCsfdSearchTitle(movie.title);
