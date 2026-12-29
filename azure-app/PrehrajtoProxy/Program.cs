@@ -137,13 +137,13 @@ builder.Services.AddSingleton(sp => ProxyCommitSettings.From(sp.GetRequiredServi
 // Odhad polohy podle IP pro seznam klientů v panelu (volitelné, na pozadí).
 builder.Services.AddSingleton<GeoIpService>();
 
-// Metadata (volitelné): ČSFD přes node-csfd-api a XMLTV průvodce pro Živě. Obojí je jen
-// HTTP klient - bez nastavení appka funguje beze změny, jen tyhle vrstvy nic nevrátí.
+// Metadata (volitelné): ČSFD HTML + XMLTV průvodce pro Živě. ČSFD klient respektuje
+// rate limits a při anti-bot výzvě nic neobchází; metadata lze vypnout přes Csfd:Enabled.
 builder.Services.AddHttpClient("meta", c =>
 {
     c.Timeout = TimeSpan.FromSeconds(25);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("Wflix/1.0 (+https://github.com/QikseekDev/prehrajTo-proxy)");
-    c.DefaultRequestHeaders.Accept.ParseAdd("application/json, application/xml, */*;q=0.5");
+    c.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,application/json;q=0.9,application/xml;q=0.8,*/*;q=0.5");
 })
     .SetHandlerLifetime(TimeSpan.FromMinutes(10))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
@@ -1151,12 +1151,11 @@ app.MapGet("/api/thumb", async (string? q, string? t, int? y, string? re, string
     if (src == "itunes" && !adminStore.Current.Flags.ItunesThumb)
         return Results.Json(new { success = false, error = "Náhledy z iTunes jsou dočasně vypnuté." }, statusCode: 403);
 
-    // Plakát z ČSFD (volitelná integrace node-csfd-api). Na rozdíl od prehraj.to/iTunes ho
-    // netaháme přes PHP proxy - ČSFD není geoblokované a odpověď je pár set kB.
+    // Plakát z ČSFD: vyhledáme nejbližší výsledek a přečteme veřejnou HTML stránku filmu.
     if (src == "csfd")
     {
         if (!csfd.Enabled)
-            return Results.Json(new { success = false, error = "ČSFD metadata nejsou nastavená (Csfd:BaseUrl)." });
+            return Results.Json(new { success = false, error = "ČSFD metadata jsou vypnutá (Csfd:Enabled=false)." });
         var info = await csfd.LookupAsync(t.Length > 0 ? t : q, y, ctx.RequestAborted);
         if (info == null || info.Poster.Length == 0)
             return Results.Json(new { success = false, error = "Na ČSFD se nic nenašlo." });
@@ -1218,24 +1217,36 @@ app.MapGet("/api/thumb", async (string? q, string? t, int? y, string? re, string
     return Results.Content(body, "application/json");
 }).RequireRateLimiting("thumb");
 
-// ------------------------------------------------------------------ /api/meta  (metadata titulu)
-// GET /api/meta?q=Matrix&y=1999 - hodnocení, žánry, plakát a odkaz na ČSFD pro detail
-// přehrávaného titulu. Zdroj je volitelná služba node-csfd-api (MIT, Docker image
-// bartholomej/node-csfd-api, Csfd:BaseUrl); bez ní endpoint vrátí configured:false
-// a UI metadata prostě neukáže. ČSFD nemá veřejné API, takže se scraping odehrává
-// v té jedné službě, ne tady - appka jen čte její JSON.
+// ------------------------------------------------------------------ /api/meta/search (ČSFD autocomplete)
+// GET /api/meta/search?q=Harry%20Potter - max. 15 výsledků s rokem, typem, plakátem a URL.
+app.MapGet("/api/meta/search", async (string? q, CsfdClient csfd, HttpContext ctx) =>
+{
+    var query = (q ?? "").Replace("*", " ").Trim();
+    if (query.Length < 2 || query.Length > 120)
+        return Results.BadRequest(new { success = false, error = "q must contain 2–120 characters" });
+    if (!csfd.Enabled)
+        return Results.Json(new { success = false, configured = false, results = Array.Empty<CsfdSearchResult>() });
+
+    var results = await csfd.SearchAsync(query, ctx.RequestAborted);
+    ctx.Response.Headers.CacheControl = "public, max-age=900";
+    return Results.Json(new { success = true, configured = true, source = "csfd", results });
+}).RequireRateLimiting("thumb");
+
+// ------------------------------------------------------------------ /api/meta (metadata titulu)
+// GET /api/meta?q=Matrix&y=1999 - ČSFD rating, žánry, plakát, tvůrci a odkaz.
+// Stránka se čte přímo jako HTML; challenge/429 se neobchází a vrací prázdný výsledek.
 app.MapGet("/api/meta", async (string? q, string? t, int? y, CsfdClient csfd, HttpContext ctx) =>
 {
     var query = (t ?? q ?? "").Replace("*", " ").Trim();
-    if (query.Length < 2)
-        return Results.BadRequest(new { success = false, error = "Missing q parameter", usage = "/api/meta?q=Matrix&y=1999" });
+    if (query.Length < 2 || query.Length > 120)
+        return Results.BadRequest(new { success = false, error = "q must contain 2–120 characters", usage = "/api/meta?q=Matrix&y=1999" });
 
     if (!csfd.Enabled)
-        return Results.Json(new { success = false, configured = false, error = "Metadata z ČSFD nejsou nastavená (Csfd:BaseUrl)." });
+        return Results.Json(new { success = false, configured = false, error = "ČSFD metadata jsou vypnutá (Csfd:Enabled=false)." });
 
     var info = await csfd.LookupAsync(query, y, ctx.RequestAborted);
     if (info == null)
-        return Results.Json(new { success = false, configured = true, error = "Na ČSFD se nic nenašlo." });
+        return Results.Json(new { success = false, configured = true, error = "ČSFD metadata nejsou dostupná nebo nebyla nalezena shoda." });
 
     ctx.Response.Headers.CacheControl = "public, max-age=86400";
     return Results.Json(new { success = true, configured = true, source = "csfd", info });

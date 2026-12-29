@@ -16,7 +16,7 @@ Legenda:
 
 | Repozitář / projekt | Co přinesl | Kde v kódu | Licence |
 |---|---|---|---|
-| [bartholomej/node-csfd-api](https://github.com/bartholomej/node-csfd-api) | ČSFD metadata (hodnocení, žánry, plakát, odkaz) přes jeho REST server | `Meta/CsfdClient.cs`, `GET /api/meta`, `GET /api/thumb?src=csfd`, badge v přehrávači | MIT |
+| ČSFD veřejné HTML | ČSFD metadata (hodnocení, žánry, plakát, tvůrci, vyhledávání) parsovaná přímo na serveru | `Meta/CsfdClient.cs`, `GET /api/meta/search`, `GET /api/meta`, `GET /api/thumb?src=csfd` | vlastní parser |
 | [iptv-org/epg](https://github.com/iptv-org/epg) | Formát XMLTV a grabbery, ze kterých vzniká programový průvodce | `Meta/EpgService.cs`, `GET /api/live/epg`, řádek „teď vysílá“ na dlaždicích Živě | Unlicense |
 | [iptv-org/api](https://github.com/iptv-org/api) | Kanonické `tvg-id` (`CT1.cz@SD`) – podle nich se páruje EPG | párování v `TextNorm.StripVariant` + `epgKey` v `script.js` | CC0 / Unlicense |
 | [tv-logo/tv-logos](https://github.com/tv-logo/tv-logos) | Náhradní loga kanálů, když je playlist nemá | `Meta/TvLogos.cs`, doplnění v `GET /api/live` | bez explicitní licence (attribution) |
@@ -25,34 +25,43 @@ Legenda:
 Všechny čtyři vrstvy jsou **volitelné a vypnuté, dokud se nenastaví** – appka bez nich
 funguje přesně jako dřív:
 
-- `Csfd:BaseUrl` prázdné → `/api/meta` vrátí `configured: false`, badge se neukáže.
+- `Csfd:Enabled=false` → ČSFD endpointy vrátí `configured: false`; metadata se nezobrazí.
 - `Epg:Urls` prázdné → `/api/live/epg` vrátí `configured: false`, dlaždice jsou bez programu.
 - `FLARESOLVERR_URL` nenastavené → PHP proxy se chová jako dřív.
 
-### 1.1 ČSFD metadata (`node-csfd-api`)
+### 1.1 ČSFD metadata (přímé HTML)
 
-ČSFD nemá veřejné API a scraping přímo v appce by znamenal další místo, které se rozbije
-při každé změně webu. `node-csfd-api` je MIT projekt, který scraping dělá za nás a nabízí
-ho jako REST službu (Docker image `bartholomej/node-csfd-api`). Appka je pak jen HTTP
-klient:
+ČSFD nemá veřejné JSON API. Server proto čte veřejné stránky `https://www.csfd.cz/hledat/?q=...`
+a `/film/{id}-.../prehled/` a parsuje HTML přes HtmlAgilityPack. Není nutná další Node/Docker
+služba ani API klíč. Struktura parseru vychází z fixture `Search.html` a `Reviews.html`.
 
-```jsonc
-// appsettings.json nebo Azure App Settings
+- `GET /api/meta/search?q=Harry%20Potter` vrací nejvýše 15 kandidátů `{ id, title, year,
+  poster, url, kind }`; přesná a blízká shoda názvu má přednost, rok lze použít při následném
+  detailním lookupu.
+- `GET /api/meta?q=Harry%20Potter&y=2007` vrací `info` s názvem, rokem, typem, plakátem,
+  procentuálním hodnocením, počtem hodnocení/recenzí, žánry, délkou, zeměmi, režisérem,
+  obsazením, náhledem traileru a URL.
+- `GET /api/thumb?src=csfd&q=...` vrací plakát ve stejném tvaru jako ostatní thumbnail zdroje.
+
+Cache: úspěšné vyhledávání 15 minut, úspěšný detail 7 dní, nenalezené výsledky krátce.
+Odpovědi jsou omezené velikostí a počet vyhledávacích výsledků je omezený na 15.
+HTTP 429 se neopakuje. Pokud ČSFD vrátí Anubis/CAPTCHA/anti-bot stránku, klient lookup
+ukončí a výzvu se nepokouší řešit ani obcházet.
+
+Dodaný HTML detail obsahuje pouze obrázek náhledu traileru, ne ověřenou přímou URL videa;
+není proto vydáván za přehratelný trailer. V HTML nebylo nalezeno samostatné logo filmu.
+
+Konfigurace:
+
+```json
 "Csfd": {
-  "BaseUrl": "http://127.0.0.1:3000",  // prázdné = metadata vypnutá
-  "ApiKey": "",                        // jen když služba běží s API_KEY
-  "Language": "cs"                     // cs | sk | en
+  "Enabled": true,
+  "Language": "cs"
 }
 ```
 
-Použité endpointy služby: `GET /search/{query}?language=cs` a `GET /movie/{id}?language=cs`.
-
-- `GET /api/meta?q=Matrix&y=1999` → `{ success, configured, source: "csfd", info: { id, title, year, poster, rating, ratingCount, genres[], url } }`
-- `GET /api/thumb?src=csfd&q=Matrix&y=1999` → plakát jako `thumbnail` (stejný tvar jako u `src=itunes`)
-
-Výběr výsledku: přesná shoda názvu (bez diakritiky) má přednost, pak shoda roku; teprve
-potom se stahuje detail. Nalezené i nenalezené odpovědi se cachují (7 dní / 6 hodin), aby
-se cizí služba neobcházela pro každého diváka.
+`Csfd:Enabled` lze vypnout přes `Csfd__Enabled=false`. HTML endpointy používají české
+stránky ČSFD.
 
 ### 1.2 EPG pro Živě (`iptv-org/epg` formát)
 
@@ -145,5 +154,5 @@ Pořadí podle poměru užitek/práce, kdyby na to mělo dojít:
    kanály než hotový epgshare01, ale znamená to další službu k provozu.
 2. **Kontrola dostupnosti kanálů** (myšlenka z `iptv-checker`) jako noční úloha, která
    z `/api/live` schová mrtvé kanály.
-3. **Seriálová metadata z ČSFD** – `node-csfd-api` umí i `/tv-series/{id}`; chtělo by to
-   mapování epizod na řadu v UI.
+3. **Propojení seriálů a epizod** – vyhledávání ČSFD už rozlišuje film/seriál; další krok
+   by byl spolehlivě propojit epizody s řadami v UI.
