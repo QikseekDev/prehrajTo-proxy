@@ -3826,6 +3826,62 @@
             bombujSuggest.hidden = true;
             bombujSuggest.replaceChildren();
         }
+        function cleanCsfdSearchTitle(title) {
+            return String(title || '').replace(/\([^)]*\)/g, ' ').split(/[.-]/, 1)[0].replace(/\s+/g, ' ').trim();
+        }
+        function renderBombujSuggestions(movies, query, request, controller) {
+            if (request !== bombujSuggestRequest || controller.signal.aborted || searchInput.value.trim().replace(/\s+/g, ' ') !== query) return false;
+            const validMovies = Array.isArray(movies) ? movies.filter(movie => movie && typeof movie.title === 'string' && movie.title.trim()).slice(0, 7) : [];
+            bombujSuggest.replaceChildren();
+            validMovies.forEach(movie => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.setAttribute('role', 'option');
+                item.style.cssText = 'display:block;width:100%;padding:11px 14px;text-align:left;border:0;border-bottom:1px solid rgba(128,128,128,.18);background:transparent;color:inherit;font:inherit;cursor:pointer';
+                item.textContent = movie.title;
+                item.addEventListener('click', () => {
+                    searchInput.value = movie.title;
+                    searchBox.classList.add('has-text');
+                    hideBombujSuggestions();
+                    searchMovies('bombuj');
+                });
+                bombujSuggest.appendChild(item);
+            });
+            bombujSuggest.hidden = bombujSuggest.childElementCount === 0;
+            return validMovies.length > 0;
+        }
+        async function loadCsfdSuggestions(query, request, controller) {
+            try {
+                const response = await fetch('/api/meta/search?q=' + encodeURIComponent(query), { signal: controller.signal, headers: { 'Accept': 'application/json' } });
+                if (!response.ok) return;
+                const data = await response.json();
+                if (request !== bombujSuggestRequest || controller.signal.aborted || searchInput.value.trim().replace(/\s+/g, ' ') !== query) return;
+                const results = Array.isArray(data.results) ? data.results : [];
+                const movies = results.filter(movie => movie && typeof movie.title === 'string' && movie.title.trim()).slice(0, 7);
+                bombujSuggest.replaceChildren();
+                movies.forEach(movie => {
+                    const item = document.createElement('button');
+                    item.type = 'button';
+                    item.setAttribute('role', 'option');
+                    item.style.cssText = 'display:block;width:100%;padding:11px 14px;text-align:left;border:0;border-bottom:1px solid rgba(128,128,128,.18);background:transparent;color:inherit;font:inherit;cursor:pointer';
+                    item.textContent = movie.title;
+                    item.addEventListener('click', () => {
+                        const cleanedTitle = cleanCsfdSearchTitle(movie.title);
+                        if (!cleanedTitle) return;
+                        searchInput.value = cleanedTitle;
+                        searchBox.classList.add('has-text');
+                        hideBombujSuggestions();
+                        searchMovies('bombuj');
+                    });
+                    bombujSuggest.appendChild(item);
+                });
+                bombujSuggest.hidden = bombujSuggest.childElementCount === 0;
+            } catch (error) {
+                if (!error || error.name !== 'AbortError') {
+                    if (request === bombujSuggestRequest) hideBombujSuggestions();
+                }
+            }
+        }
         function scheduleBombujSuggestions(value) {
             const q = String(value || '').trim().replace(/\s+/g, ' ');
             clearTimeout(bombujSuggestTimer);
@@ -3841,27 +3897,15 @@
                     const response = await fetch('/api/search?q=' + encodeURIComponent(q) + '&source=bombuj&page=1&fallback=0', { signal: controller.signal, headers: { 'Accept': 'application/json' } });
                     if (!response.ok) return;
                     const data = await response.json();
-                    if (request !== bombujSuggestRequest || searchInput.value.trim().replace(/\s+/g, ' ') !== q) return;
-                    const movies = Array.isArray(data.movies) ? data.movies.slice(0, 7) : [];
-                    bombujSuggest.replaceChildren();
-                    movies.forEach(movie => {
-                        if (!movie || !movie.title) return;
-                        const item = document.createElement('button');
-                        item.type = 'button';
-                        item.setAttribute('role', 'option');
-                        item.style.cssText = 'display:block;width:100%;padding:11px 14px;text-align:left;border:0;border-bottom:1px solid rgba(128,128,128,.18);background:transparent;color:inherit;font:inherit;cursor:pointer';
-                        item.textContent = movie.title;
-                        item.addEventListener('click', () => {
-                            searchInput.value = movie.title;
-                            searchBox.classList.add('has-text');
-                            hideBombujSuggestions();
-                            searchMovies('bombuj');
-                        });
-                        bombujSuggest.appendChild(item);
-                    });
-                    bombujSuggest.hidden = bombujSuggest.childElementCount === 0;
+                    if (request !== bombujSuggestRequest || controller.signal.aborted || searchInput.value.trim().replace(/\s+/g, ' ') !== q) return;
+                    const movies = Array.isArray(data.movies) ? data.movies : [];
+                    if (!renderBombujSuggestions(movies, q, request, controller)) {
+                        await loadCsfdSuggestions(q, request, controller);
+                    }
                 } catch (error) {
-                    if (!error || error.name !== 'AbortError') hideBombujSuggestions();
+                    if (!error || error.name !== 'AbortError') {
+                        if (request === bombujSuggestRequest) hideBombujSuggestions();
+                    }
                 }
             }, 550);
         }
@@ -3872,7 +3916,6 @@
         document.addEventListener('pointerdown', e => {
             if (!searchBox.contains(e.target)) hideBombujSuggestions();
         });
-
         function setChip(c) { activeChip = c; renderCatalog(); }
         // fill search box state when opening ?q= links
         if (searchInput.value) searchBox.classList.add('has-text');
