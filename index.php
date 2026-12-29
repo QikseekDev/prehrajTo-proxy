@@ -99,7 +99,6 @@ function wflixSource($s) {
         'prehraj' => 'prehrajto', 'prehrajto' => 'prehrajto', 'prehraj.to' => 'prehrajto',
         'bombuj' => 'bombuj', 'bombuj.si' => 'bombuj',
         'sledujteto' => 'sledujteto', 'sledujteto.cz' => 'sledujteto', 'old.sledujteto.cz' => 'sledujteto',
-        'fastshare' => 'fastshare', 'fastshare.cz' => 'fastshare', 'fastshare.cloud' => 'fastshare',
         'all' => 'all', 'merge' => 'all', 'both' => 'all', 'prehrajto+sledujteto' => 'all',
     ];
     return isset($map[$s]) ? $map[$s] : 'prehrajto';
@@ -112,7 +111,6 @@ function wflixAllowedSourceUrl($source, $url) {
     if ($source === 'prehrajto') return $host === 'prehraj.to' || substr($host, -11) === '.prehraj.to';
     if ($source === 'bombuj') return $host === 'bombuj.si' || substr($host, -10) === '.bombuj.si';
     if ($source === 'sledujteto') return $host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz';
-    if ($source === 'fastshare') return $host === 'fastshare.cz' || substr($host, -13) === '.fastshare.cz' || $host === 'fastshare.cloud' || substr($host, -16) === '.fastshare.cloud';
     return false;
 }
 
@@ -343,56 +341,9 @@ function searchSledujteto($query, $page = 1) {
 // Experimental: "Více výsledků" merge mode. Fetches supported sources in parallel/bounded
 // fashion and deduplicates. Individual source failures are ignored; an error is returned only
 // when all sources fail or produce no usable results.
-/**
- * FastShare - veřejné `api_kodi.php`.
- * Hledání je veřejné (bez účtu), stahování může účet vyžadovat. `download_url` vede
- * přímo na soubor (*.fastshare.cloud), takže resolveSourceVideo() nic dalšího scrapovat nemusí.
- */
-function fastshareSearchUrl($query, $page) {
-    return 'https://fastshare.cz/api/api_kodi.php?process=search&term=' . rawurlencode($query)
-        . '&pagination=30&page=' . max(1, (int)$page) . '&adult=false';
-}
-
-function parseFastshareBody($body) {
-    $d = json_decode((string)$body, true);
-    if (!is_array($d)) return ['error' => 'FastShare: neplatná odpověď', 'movies' => []];
-    $files = (isset($d['search']['file']) && is_array($d['search']['file'])) ? $d['search']['file'] : [];
-    $movies = [];
-    foreach ($files as $f) {
-        if (!is_array($f)) continue;
-        $url = isset($f['download_url']) ? trim((string)$f['download_url']) : '';
-        $title = isset($f['filename']) ? trim(html_entity_decode((string)$f['filename'], ENT_QUOTES, 'UTF-8')) : '';
-        if ($url === '' || $title === '') continue;
-        $title = preg_replace('/\.(mp4|mkv|avi|wmv|mov|m4v|mpg|mpeg|ts|rar|zip)$/i', '', $title);
-        $title = trim(preg_replace('/\s+/u', ' ', str_replace(['.', '_'], ' ', (string)$title)));
-        if ($title === '') continue;
-        $year = '';
-        if (preg_match('/[-(](\d{4})[)-]/u', $title, $ym)) $year = $ym[1];
-        $movies[] = [
-            'url' => $url,
-            'title' => $title,
-            'thumbnail' => isset($f['thumbnail']) ? trim((string)$f['thumbnail']) : '',
-            'year' => $year,
-            'source' => 'fastshare',
-        ];
-        if (count($movies) >= 30) break;
-    }
-    return ['error' => null, 'movies' => $movies];
-}
-
 function wflixSourceLabel($source) {
-    $labels = ['prehrajto' => 'Prehraj.to', 'sledujteto' => 'Sledujteto', 'bombuj' => 'Bombuj', 'fastshare' => 'FastShare'];
+    $labels = ['prehrajto' => 'Prehraj.to', 'sledujteto' => 'Sledujteto', 'bombuj' => 'Bombuj'];
     return isset($labels[$source]) ? $labels[$source] : $source;
-}
-
-function searchFastshare($query, $page = 1) {
-    list($c, $body, $e) = wflixHttpGet(fastshareSearchUrl($query, $page), 15, [
-        'Accept: application/json, text/plain, */*',
-        'Referer: https://fastshare.cz/',
-    ]);
-    if ($e) return ['error' => 'FastShare: ' . $e, 'movies' => []];
-    if ($c < 200 || $c >= 300) return ['error' => 'FastShare HTTP: ' . $c, 'status' => $c, 'movies' => []];
-    return parseFastshareBody($body);
 }
 
 function searchAll($query, $page = 1) {
@@ -436,21 +387,6 @@ function searchAll($query, $page = 1) {
         CURLOPT_USERAGENT => $ua, CURLOPT_SSL_VERIFYPEER => false,
         CURLOPT_HTTPHEADER => ['Accept-Language: cs-CZ,cs;q=0.9,sk;q=0.8,en;q=0.5'],
     ]);
-    // Vrstva jedna: veřejná JSON rozhraní dalších katalogů. Bez účtu, takže jdou vždy.
-    $extra = [
-        'fastshare' => fastshareSearchUrl($query, $page),
-    ];
-    $extraHandles = [];
-    foreach ($extra as $key => $extraUrl) {
-        $chx = curl_init($extraUrl);
-        curl_setopt_array($chx, [
-            CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 15,
-            CURLOPT_USERAGENT => $ua, CURLOPT_SSL_VERIFYPEER => false,
-            CURLOPT_HTTPHEADER => ['Accept: application/json, text/plain, */*', 'Accept-Language: cs-CZ,cs;q=0.9,sk;q=0.8,en;q=0.5'],
-        ]);
-        curl_multi_add_handle($mh, $chx);
-        $extraHandles[$key] = $chx;
-    }
     curl_multi_add_handle($mh, $ch1);
     curl_multi_add_handle($mh, $ch2);
     curl_multi_add_handle($mh, $ch3);
@@ -459,18 +395,6 @@ function searchAll($query, $page = 1) {
     $stBody = curl_multi_getcontent($ch2); $stCode = (int)curl_getinfo($ch2, CURLINFO_HTTP_CODE); $stErr = curl_error($ch2);
     $bombujHome = curl_multi_getcontent($ch3); $bombujHomeCode = (int)curl_getinfo($ch3, CURLINFO_HTTP_CODE); $bombujHomeErr = curl_error($ch3);
     curl_multi_remove_handle($mh, $ch1); curl_multi_remove_handle($mh, $ch2); curl_multi_remove_handle($mh, $ch3);
-    $extraResults = [];
-    foreach ($extraHandles as $key => $chx) {
-        $extraBody = curl_multi_getcontent($chx);
-        $extraCode = (int)curl_getinfo($chx, CURLINFO_HTTP_CODE);
-        $extraErr = curl_error($chx);
-        curl_multi_remove_handle($mh, $chx);
-        curl_close($chx);
-        if ($extraErr) $extraResults[$key] = ['error' => wflixSourceLabel($key) . ': ' . $extraErr, 'movies' => []];
-        elseif ($extraCode === 429) $extraResults[$key] = ['error' => wflixSourceLabel($key) . ': HTTP 429', 'status' => 429, 'movies' => []];
-        elseif ($extraCode < 200 || $extraCode >= 300) $extraResults[$key] = ['error' => wflixSourceLabel($key) . ' HTTP: ' . $extraCode, 'status' => $extraCode, 'movies' => []];
-        else $extraResults[$key] = parseFastshareBody($extraBody);
-    }
     curl_close($ch1); curl_close($ch2); curl_close($ch3); curl_multi_close($mh);
 
     $r1 = ['error' => null, 'movies' => []];
@@ -540,9 +464,6 @@ function searchAll($query, $page = 1) {
     if (!$wantSource('prehrajto')) $r1 = ['error' => null, 'movies' => []];
     if (!$wantSource('sledujteto')) $r2 = ['error' => null, 'movies' => []];
     if (!$wantSource('bombuj')) $r3 = ['error' => null, 'movies' => []];
-    foreach (array_keys($extraResults) as $key) {
-        if (!$wantSource($key)) unset($extraResults[$key]);
-    }
 
     $allMovies = array_merge(
         is_array($r1['movies']) ? $r1['movies'] : [],
@@ -553,13 +474,9 @@ function searchAll($query, $page = 1) {
     if (empty($r1['movies']) && !empty($r1['error'])) $errs[] = $r1['error'];
     if (empty($r2['movies']) && !empty($r2['error'])) $errs[] = $r2['error'];
     if (empty($r3['movies']) && !empty($r3['error'])) $errs[] = $r3['error'];
-    foreach ($extraResults as $key => $extraResult) {
-        if (!empty($extraResult['movies'])) $allMovies = array_merge($allMovies, $extraResult['movies']);
-        elseif (!empty($extraResult['error'])) $errs[] = $extraResult['error'];
-    }
     $merged = wflixDedupMovies($allMovies);
     $err = (!empty($merged) || empty($errs)) ? null : implode(' | ', $errs);
-    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj', 'fastshare'], 'errors' => $errs];
+    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj'], 'errors' => $errs];
 }
 
 function resolveSourceVideo($source, $url) {
@@ -643,19 +560,6 @@ function resolveSourceVideo($source, $url) {
             'hint' => $videoUrl ? null : 'Sledujteto může vyžadovat přihlášení/premium nebo načítat stream přes JavaScript; přímá URL nebyla nalezena.',
         ];
     }
-    if ($source === 'fastshare') {
-        // api_kodi.php vrací download_url rovnou na soubor; u některých souborů ale
-        // přehrání vyžaduje přihlášený účet, pak se místo dat načte přihlašovací stránka.
-        return [
-            'success' => true,
-            'videoUrl' => $url,
-            'pageUrl' => $url,
-            'allUrls' => [$url],
-            'subtitles' => [],
-            'source' => $source,
-            'hint' => null,
-        ];
-    }
     return ['success' => false, 'error' => 'Neznámý zdroj', 'source' => $source];
 }
 
@@ -697,7 +601,7 @@ function handleSearch($source = 'prehrajto') {
         echo json_encode([
             'success' => false,
             'error' => 'Missing search query (q parameter)',
-            'usage' => 'index.php?action=search&q=matrix&source=prehrajto|bombuj|sledujteto|fastshare|all'
+            'usage' => 'index.php?action=search&q=matrix&source=prehrajto|bombuj|sledujteto|all'
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }
@@ -714,8 +618,6 @@ function handleSearch($source = 'prehrajto') {
         $r = searchBombuj($query);
     } elseif ($source === 'sledujteto') {
         $r = searchSledujteto($query, $page);
-    } elseif ($source === 'fastshare') {
-        $r = searchFastshare($query, $page);
     } elseif ($source === 'all') {
         $r = searchAll($query, $page);
         $fallbackUsed = 'all';
@@ -1139,7 +1041,7 @@ function handleStream() {
     
     // Povolený je jen veřejný http(s) cíl: buď známý zdroj/CDN (podle domény), nebo přímý odkaz na médium.
     // Dřív stačilo, aby URL kdekoli obsahovala "cdn", a šlo tak přeposlat libovolnou adresu (SSRF).
-    $streamHostOk = wflixHostMatches($url, ['premiumcdn.net', 'prehraj.to', 'prehrajto.cz', 'sledujteto.cz', 'fastshare.cz', 'fastshare.cloud', 'bombuj.si']);
+    $streamHostOk = wflixHostMatches($url, ['premiumcdn.net', 'prehraj.to', 'prehrajto.cz', 'sledujteto.cz', 'bombuj.si']);
     $isMediaUrl = (bool)preg_match('/\.(m3u8|mp4|ts)(\?|$)/i', $url);
     $safe = ($streamHostOk || $isMediaUrl) ? wflixFollowSafe($url) : null;
     if ($safe === null) {
@@ -1271,7 +1173,7 @@ function handleVideo($source = 'prehrajto') {
         echo json_encode([
             'success' => false,
             'error' => 'Missing url parameter',
-            'usage' => 'index.php?url=https://prehraj.to/video/...&source=prehrajto|bombuj|sledujteto|fastshare'
+            'usage' => 'index.php?url=https://prehraj.to/video/...&source=prehrajto|bombuj|sledujteto'
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }
@@ -1283,7 +1185,6 @@ function handleVideo($source = 'prehrajto') {
         $inferred = $source;
         if ($host === 'bombuj.si' || substr($host, -10) === '.bombuj.si') $inferred = 'bombuj';
         elseif ($host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz') $inferred = 'sledujteto';
-        elseif ($host === 'fastshare.cz' || substr($host, -13) === '.fastshare.cz' || substr($host, -16) === '.fastshare.cloud') $inferred = 'fastshare';
         elseif ($host === 'prehraj.to' || substr($host, -11) === '.prehraj.to') $inferred = 'prehrajto';
         if (!wflixAllowedSourceUrl($inferred, $url)) {
             echo json_encode([

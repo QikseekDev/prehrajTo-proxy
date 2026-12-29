@@ -364,7 +364,8 @@ function resolveCdnUrl($page, $fresh, $serverProxies, $hint = null) {
 
     $found = null;
     // Napřed napřímo - stejná IP, která odkaz získá, ho pak i stáhne.
-    list($code, $html) = curlText($page, 30);
+    // Ostatní zdroje mají vlastní postup v index.php, obecný regex by mohl trefit cizí video.
+    list($code, $html) = isPrehrajUrl($page) ? curlText($page, 30) : [0, ''];
     if ($code >= 200 && $code < 300 && $html !== '') $found = ($hint ? pickByHint($html, $hint) : null) ?? findCdnUrl($html);
 
     if ($found === null) {
@@ -394,7 +395,9 @@ function resolveCdnUrl($page, $fresh, $serverProxies, $hint = null) {
 function streamRelay($serverProxies) {
     $page = $_GET['url'] ?? '';
     if ($page === '') jsonError(['success' => false, 'error' => 'Missing url parameter']);
-    if (!isPrehrajUrl($page)) jsonError(['success' => false, 'error' => 'URL must be from prehraj.to']);
+    if (!isAllowedSourceUrl('prehrajto', $page) && !isAllowedSourceUrl('bombuj', $page) && !isAllowedSourceUrl('sledujteto', $page)) {
+        jsonError(['success' => false, 'error' => 'URL must be from a supported source']);
+    }
     $download = !empty($_GET['download']) && $_GET['download'] !== '0';
     $name = trim((string) ($_GET['name'] ?? ''));
     $hint = trim((string) ($_GET['v'] ?? '')) ?: null;
@@ -442,7 +445,7 @@ function streamRelay($serverProxies) {
         curl_setopt_array($ch, [
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_USERAGENT => STREAM_UA,
-            CURLOPT_REFERER => 'https://prehraj.to/',
+            CURLOPT_REFERER => 'https://' . parse_url($page, PHP_URL_HOST) . '/',
             CURLOPT_CONNECTTIMEOUT => 15,
             CURLOPT_TIMEOUT => 0,              // film může běžet hodiny
             CURLOPT_LOW_SPEED_LIMIT => 1,      // ...ale 30 s úplného ticha = spojení je mrtvé
