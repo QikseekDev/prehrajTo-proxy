@@ -1,7 +1,6 @@
 # Zdroje obsahu: co appka umí a co je jen katalog
 
-Wflix umí čtyři weby: **prehraj.to** (přes PHP proxy), **bombuj.si**, **sledujteto.cz** a
-**fastshare.cz**. Všechny kromě prehraj.to jedou přes
+Wflix umí čtyři zdroje: **prehraj.to** (přes PHP proxy), **bombuj.si**, **sledujteto.cz** a **ČT iVysílání** (veřejné API, jen obsah bez DRM). Všechny kromě prehraj.to jedou přes
 veřejná JSON rozhraní a jsou součástí „vrstvy jedna“ – hledají se souběžně při
 „Více výsledků“ (`source=all`), žádný z nich není fallback jiného.
 
@@ -20,7 +19,7 @@ dokument je jejich katalog: co to je, jaký má veřejný web a co by zapojení 
 | Přehraj.to | `prehraj.to` | HTML stránka hledání | bez účtu, geoblokace mimo ČR | **podporováno** – `searchPrehraj`, `resolveSourceVideo` + `Meta/*` |
 | Sledujteto | `sledujteto.cz` | `/api/web/videos` | bez účtu pro hledání, Premium pro plné přehrávání | **podporováno** – `searchSledujteto` |
 | Bombuj | `bombuj.si` | autocomplete z `uvod.php` | bez účtu | **podporováno** – `searchBombuj` |
-| FastShare | `fastshare.cz` | `api/api_kodi.php?process=search` | hledání bez účtu, přehrávání někdy s účtem | **podporováno** – `searchFastshare` |
+| FastShare | `fastshare.cz` | `api/api_kodi.php?process=search` | hledání bez účtu, soubor jen s přihlášením (kredit/předplatné) | **odstraněno** (ověřeno 29. 12. 2026) |
 
 Přepínač zdrojů je v adminu (Zdroje) a v API (`source` parametr, `only=...` pro `all`);
 appka nevolá žádný z těch webů přímo z Azure, všechny jdou přes PHP proxy (česká IP).
@@ -55,6 +54,5 @@ whitelist a nový zdroj se musí přidat vědomě.
 ## 4. Odkazy
 
 - Nokturno (Kodi/HA přehrávač, katalog zdrojů): https://github.com/nokturno-app/plugin.video.nokturno
-- FastShare API pro Kodi: https://fastshare.cz/api/api_kodi.php
 - Přehraj.to scraper jako inspirace: https://github.com/thetedotgg/prehrajto-scraper
 - Co všechno se z výzkumu integrovalo: [EXPANSION.md](EXPANSION.md)

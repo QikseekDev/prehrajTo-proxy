@@ -1985,8 +1985,8 @@
         }, true);
 
         // Výchozí první linie (bez bombuj a sledujteto); „Více výsledků“ přidá i tyto zdroje.
-        const MERGE_SOURCES_LINE1 = ['prehrajto', 'fastshare'];
-        const MERGE_SOURCES_ALL = ['prehrajto', 'sledujteto', 'bombuj', 'fastshare'];
+        const MERGE_SOURCES_LINE1 = ['prehrajto', 'ct'];
+        const MERGE_SOURCES_ALL = ['prehrajto', 'sledujteto', 'bombuj', 'ct'];
 
         function movieDedupeKey(m) {
             const url = String((m && m.url) || '');
@@ -2345,8 +2345,29 @@
         }
         dlBtn.addEventListener('click', (e) => {
             if (!player.page) { e.preventDefault(); return; }
+            if (/\.m3u8(\?|$)/i.test(player.cdn)) { e.preventDefault(); showStatus('❌ Tohle video (HLS stream) nejde stáhnout.', 'error'); return; }
             refreshDl();
         });
+
+        // HLS u filmů: kde to jde, přes hls.js, jinak nativně (Safari).
+        let vodHls = null;
+        function destroyVodHls() { if (vodHls) { vodHls.destroy(); vodHls = null; } }
+        async function setVideoSource(src) {
+            destroyVodHls();
+            if (/\.m3u8(\?|$)/i.test(src)) {
+                const page = player.page;
+                const Hls = await ensureHls().catch(() => null);
+                if (player.page !== page) return;
+                if (Hls && Hls.isSupported()) {
+                    destroyVodHls();
+                    vodHls = new Hls();
+                    vodHls.loadSource(src);
+                    vodHls.attachMedia(videoPlayer);
+                    return;
+                }
+            }
+            videoPlayer.src = src;
+        }
 
         async function fetchVideoData(page) {
             const { data: d, rateLimited } = await apiJson(
@@ -2389,7 +2410,7 @@
             setPlayerSource(player.mode);
             updateFavBtn();
             if (beforePlay) beforePlay();
-            videoPlayer.src = src;
+            await setVideoSource(src);
             try {
                 await videoPlayer.play();
             } catch (playError) {
@@ -2411,13 +2432,15 @@
             // Po dvou neúspěšných pokusech s čerstvým CDN odkazem zkusíme server. Je to jen
             // pro tohle přehrávání: nastavení zůstává zapnuté a další video zkusí CDN znovu,
             // takže server se nepoužívá, dokud přímá cesta opravdu nefunguje.
-            if (player.mode === 'direct' && player.fixes > 2) {
+            // HLS přes server nejde, zůstáváme u přímého přehrávání.
+            const hlsPage = /\.m3u8(\?|$)/i.test(player.cdn);
+            if (player.mode === 'direct' && player.fixes > 2 && !hlsPage) {
                 player.mode = 'relay';
                 proxyBtn.hidden = true;
             }
             setPlayerSource(player.mode);
             // Ruční nabídka serveru dřív, než na něj appka přejde sama.
-            if (player.mode === 'direct' && player.fixes >= 2) proxyBtn.hidden = false;
+            if (player.mode === 'direct' && player.fixes >= 2 && !hlsPage) proxyBtn.hidden = false;
             console.warn('Obnova přehrávání:', reason, 'mode=' + player.mode, 'od', resumeAt);
             showStatus((reason === 'stall' || reason === 'predcasny konec')
                 ? '🔄 Stream se zasekl – obnovuji přehrávání…'
@@ -2439,7 +2462,7 @@
                     videoPlayer.play().catch(() => {});
                     hideStatus();
                 }, { once: true });
-                videoPlayer.src = src;
+                await setVideoSource(src);
             } catch (e) {
                 console.error('Recover error:', e);
                 // Když ani získání čerstvého odkazu nevyjde, nabídneme server ručně.
@@ -2467,6 +2490,7 @@
                 videoPlayer.play().catch(() => {});
                 hideStatus();
             }, { once: true });
+            destroyVodHls();
             videoPlayer.src = streamUrl(page, false, player.cdn);
         }
         proxyBtn.addEventListener('click', playThroughServer);
@@ -3745,6 +3769,7 @@
                 clearTimeout(player.stallTimer); player.stallTimer = null;
                 hidePlayerEnd();
                 videoPlayer.pause();
+                destroyVodHls();
                 videoPlayer.removeAttribute('src');
                 videoPlayer.load(); // Force release of media resources
             }
@@ -4082,7 +4107,7 @@
                         <label for="searchMergeToggle">Více výsledků</label>
                         <label class="switch"><input type="checkbox" id="searchMergeToggle"><span></span></label>
                     </div>
-                    <div class="set-hint">Vypnuto (výchozí): hledá se na Prehraj.to a FastShare najednou (bez Bombuj a Sledujteto). Zapnuto: přidají se i Bombuj a Sledujteto. Když jeden zdroj selže, použijí se ostatní; chyba se zobrazí jen když selžou všechny.</div>
+                    <div class="set-hint">Vypnuto (výchozí): hledá se na Prehraj.to a ČT iVysílání (bez Bombuj a Sledujteto). Zapnuto: přidají se i Bombuj a Sledujteto. Když jeden ze zapnutých zdrojů selže, použijí se ostatní; chyba se zobrazí jen když selžou všechny.</div>
 
                     <h2>Titulky</h2>
                     <div class="set-row">
