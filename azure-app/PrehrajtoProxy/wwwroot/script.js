@@ -1667,9 +1667,10 @@
             window.location.href = window.location.pathname;
         }
 
-        async function searchMovies() {
+        async function searchMovies(sourceOverride) {
             const query = searchInput.value.trim();
             searchBox.classList.toggle('has-text', query.length > 0);
+            hideBombujSuggestions();
 
             // Stop any playing video before searching
             stopVideo();
@@ -1699,7 +1700,7 @@
             resultsLoading(`Hledám „${query}" …`);
 
             try {
-                const sources = settings.searchMerge ? MERGE_SOURCES_ALL : MERGE_SOURCES_LINE1;
+                const sources = sourceOverride === 'bombuj' ? ['bombuj'] : (settings.searchMerge ? MERGE_SOURCES_ALL : MERGE_SOURCES_LINE1);
                 await searchMerged(query, sources, token);
             } catch (error) {
                 console.error('Search error:', error);
@@ -3805,6 +3806,73 @@
         const searchBox = document.getElementById('searchBox');
         window.addEventListener('scroll', () => navEl.classList.toggle('solid', window.scrollY > 40));
         searchInput.addEventListener('input', () => searchBox.classList.toggle('has-text', searchInput.value.length > 0));
+        // Bombuj autocomplete: only query after 4+ characters and a 550 ms pause.
+        const bombujSuggest = document.createElement('div');
+        bombujSuggest.className = 'bombuj-suggest';
+        bombujSuggest.hidden = true;
+        bombujSuggest.setAttribute('role', 'listbox');
+        bombujSuggest.style.cssText = 'position:absolute;z-index:1000;top:100%;left:0;right:0;max-height: min(52vh, 360px);overflow:auto;background:var(--panel, #181818);border:1px solid var(--border, #333);border-radius:0 0 12px 12px;box-shadow:0 12px 28px rgba(0,0,0,.35)';
+        searchBox.style.position = 'relative';
+        searchBox.appendChild(bombujSuggest);
+        let bombujSuggestTimer = 0;
+        let bombujSuggestController = null;
+        let bombujSuggestQuery = '';
+        let bombujSuggestRequest = 0;
+        function hideBombujSuggestions() {
+            clearTimeout(bombujSuggestTimer);
+            if (bombujSuggestController) bombujSuggestController.abort();
+            bombujSuggestController = null;
+            bombujSuggestRequest++;
+            bombujSuggest.hidden = true;
+            bombujSuggest.replaceChildren();
+        }
+        function scheduleBombujSuggestions(value) {
+            const q = String(value || '').trim().replace(/\s+/g, ' ');
+            clearTimeout(bombujSuggestTimer);
+            if (q.length < 4) { hideBombujSuggestions(); bombujSuggestQuery = ''; return; }
+            if (q.toLocaleLowerCase() === bombujSuggestQuery.toLocaleLowerCase()) return;
+            if (bombujSuggestController) bombujSuggestController.abort();
+            bombujSuggestTimer = setTimeout(async () => {
+                const request = ++bombujSuggestRequest;
+                const controller = new AbortController();
+                bombujSuggestController = controller;
+                bombujSuggestQuery = q;
+                try {
+                    const response = await fetch('/api/search?q=' + encodeURIComponent(q) + '&source=bombuj&page=1&fallback=0', { signal: controller.signal, headers: { 'Accept': 'application/json' } });
+                    if (!response.ok) return;
+                    const data = await response.json();
+                    if (request !== bombujSuggestRequest || searchInput.value.trim().replace(/\s+/g, ' ') !== q) return;
+                    const movies = Array.isArray(data.movies) ? data.movies.slice(0, 7) : [];
+                    bombujSuggest.replaceChildren();
+                    movies.forEach(movie => {
+                        if (!movie || !movie.title) return;
+                        const item = document.createElement('button');
+                        item.type = 'button';
+                        item.setAttribute('role', 'option');
+                        item.style.cssText = 'display:block;width:100%;padding:11px 14px;text-align:left;border:0;border-bottom:1px solid rgba(128,128,128,.18);background:transparent;color:inherit;font:inherit;cursor:pointer';
+                        item.textContent = movie.title;
+                        item.addEventListener('click', () => {
+                            searchInput.value = movie.title;
+                            searchBox.classList.add('has-text');
+                            hideBombujSuggestions();
+                            searchMovies('bombuj');
+                        });
+                        bombujSuggest.appendChild(item);
+                    });
+                    bombujSuggest.hidden = bombujSuggest.childElementCount === 0;
+                } catch (error) {
+                    if (!error || error.name !== 'AbortError') hideBombujSuggestions();
+                }
+            }, 550);
+        }
+        searchInput.addEventListener('input', () => scheduleBombujSuggestions(searchInput.value));
+        searchInput.addEventListener('keydown', e => {
+            if (e.key === 'Escape') hideBombujSuggestions();
+        });
+        document.addEventListener('pointerdown', e => {
+            if (!searchBox.contains(e.target)) hideBombujSuggestions();
+        });
+
         function setChip(c) { activeChip = c; renderCatalog(); }
         // fill search box state when opening ?q= links
         if (searchInput.value) searchBox.classList.add('has-text');

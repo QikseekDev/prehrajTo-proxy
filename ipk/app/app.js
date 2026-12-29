@@ -915,6 +915,82 @@
     return apiJsonFetchOne(path, to || 25000, settings.server);
   }
 
+  // Bombuj autocomplete: 4+ characters, one request after typing pauses.
+  var bombujSuggestTimer = null;
+  var bombujSuggestController = null;
+  var bombujSuggestQuery = '';
+  var bombujSuggestRequest = 0;
+  var bombujSuggestBox = null;
+  function ensureBombujSuggestBox() {
+    if (bombujSuggestBox) return bombujSuggestBox;
+    var input = $('searchInput');
+    var parent = input && input.parentNode;
+    if (!parent) return null;
+    bombujSuggestBox = document.createElement('div');
+    bombujSuggestBox.className = 'bombuj-suggest';
+    bombujSuggestBox.setAttribute('role', 'listbox');
+    bombujSuggestBox.style.cssText = 'position:absolute;z-index:1000;top:100%;left:0;right:0;max-height:45vh;overflow:auto;background:#181818;color:#fff;border:1px solid #444;border-radius:0 0 10px 10px;box-shadow:0 10px 24px rgba(0,0,0,.35)';
+    parent.style.position = 'relative';
+    parent.appendChild(bombujSuggestBox);
+    return bombujSuggestBox;
+  }
+  function hideBombujSuggest() {
+    clearTimeout(bombujSuggestTimer);
+    if (bombujSuggestController) bombujSuggestController.abort();
+    bombujSuggestController = null;
+    bombujSuggestRequest++;
+    if (bombujSuggestBox) { bombujSuggestBox.style.display = 'none'; bombujSuggestBox.innerHTML = ''; }
+  }
+  function scheduleBombujSuggest(value) {
+    var q = String(value || '').replace(/\s+/g, ' ').trim();
+    clearTimeout(bombujSuggestTimer);
+    if (q.length < 4) { hideBombujSuggest(); bombujSuggestQuery = ''; return; }
+    if (q.toLowerCase() === bombujSuggestQuery.toLowerCase()) return;
+    if (bombujSuggestController) bombujSuggestController.abort();
+    bombujSuggestTimer = setTimeout(function () {
+      var box = ensureBombujSuggestBox();
+      if (!box) return;
+      var request = ++bombujSuggestRequest;
+      var ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+      bombujSuggestController = ctrl;
+      bombujSuggestQuery = q;
+      var opts = { headers: { 'Accept': 'application/json' }, cache: 'no-store' };
+      if (ctrl) opts.signal = ctrl.signal;
+      var path = '/api/search?q=' + encodeURIComponent(q) + '&source=bombuj&page=1&fallback=0';
+      function requestServer(index, lastError) {
+        var servers = getServers();
+        if (index >= servers.length) return Promise.reject(lastError || new Error('Server neodpovídá'));
+        return fetch(url(path, servers[index]), opts).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          if (servers[index] !== settings.server) setActiveServer(servers[index]);
+          return r.json();
+        }).catch(function (err) {
+          if (err && err.name === 'AbortError') throw err;
+          if (index + 1 < servers.length && shouldTryFallback(err)) return requestServer(index + 1, err);
+          throw err;
+        });
+      }
+      requestServer(0, null).then(function (data) {
+          if (request !== bombujSuggestRequest || String($('searchInput').value || '').replace(/\s+/g, ' ').trim() !== q) return;
+          box.innerHTML = '';
+          var movies = data && Array.isArray(data.movies) ? data.movies.slice(0, 7) : [];
+          for (var i = 0; i < movies.length; i++) {
+            if (!movies[i] || !movies[i].title) continue;
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'bombuj-suggest-item f';
+            button.style.cssText = 'display:block;width:100%;padding:11px 12px;text-align:left;border:0;border-bottom:1px solid rgba(255,255,255,.12);background:transparent;color:inherit;font:inherit';
+            button.textContent = movies[i].title;
+            button.addEventListener('click', (function (title) { return function () { $('searchInput').value = title; setSearchText(title); hideBombujSuggest(); doSearch(title, false, 'bombuj'); }; })(movies[i].title));
+            box.appendChild(button);
+          }
+          box.style.display = box.children.length ? 'block' : 'none';
+        })
+        .catch(function (err) { if (!err || err.name !== 'AbortError') hideBombujSuggest(); });
+    }, 550);
+  }
+
+
   function apiText(path) {
     var servers = getServers();
     function tryAt(i, lastErr) {
@@ -1658,8 +1734,9 @@
       $('searchState').textContent = '';
       return;
     }
-    if (v.length < 2) return;
-    searchTimer = setTimeout(function () { doSearch(v, true); }, 700);
+    // Typing only drives the lightweight Bombuj autocomplete. Full searches are explicit
+    // (Enter / Hledat / TV keyboard confirmation), avoiding a broad request on every pause.
+    return;
   }
 
   function searchKey(k) {
@@ -1694,12 +1771,14 @@
     }
     skCaret = start;
     syncSearchInputs(v, start);
+    scheduleBombujSuggest(v);
     scheduleSearch(v);
   }
 
-  function doSearch(q, quiet) {
+  function doSearch(q, quiet, sourceOverride) {
     q = String(q || '').trim();
     clearTimeout(searchTimer);
+    hideBombujSuggest();
     if (!q) { if (!quiet) toast('Zadej název filmu nebo seriálu.'); return Promise.resolve(); }
     var token = ++searchToken;
     state.query = q;
@@ -1709,7 +1788,8 @@
     st.className = 'state show';
     st.textContent = 'Hledám „' + q + '“ …';
     if (!quiet) loading('Hledám „' + q + '“ …');
-    return apiJson('/api/search?q=' + encodeURIComponent(q) + (settings.searchMerge ? '&source=all' : '&source=line1')).then(function (d) {
+    var searchSource = sourceOverride || (settings.searchMerge ? 'all' : 'line1');
+    return apiJson('/api/search?q=' + encodeURIComponent(q) + '&source=' + encodeURIComponent(searchSource)).then(function (d) {
       if (!quiet) loading(null);
       if (token !== searchToken) return;          // mezitím se psalo dál
       if (!d) { showStateError(st, 'Server nevrátil platnou odpověď.'); return; }
@@ -4233,7 +4313,7 @@
           e.preventDefault();
           openKeyboard({
             title: 'Hledat film nebo seriál', value: $('searchInput').value,
-            onDone: function (v) { doSearch(v); }
+            onDone: function (v) { $('searchInput').value = v; scheduleBombujSuggest(v); doSearch(v); }
           });
           return;
         }
@@ -4678,15 +4758,16 @@
     });
 
     // hledání
-    $('searchGo').addEventListener('click', function () { doSearch($('searchInput').value); });
+    $('searchGo').addEventListener('click', function () { hideBombujSuggest(); doSearch($('searchInput').value); });
+    $('searchInput').addEventListener('input', function () { scheduleBombujSuggest($('searchInput').value); });
     $('searchInput').addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); doSearch($('searchInput').value); }
+      if (e.key === 'Enter') { e.preventDefault(); hideBombujSuggest(); doSearch($('searchInput').value); }
     });
     $('searchInput').addEventListener('click', function () {
       if (!isTouch) {
         openKeyboard({
           title: 'Hledat film nebo seriál', value: $('searchInput').value,
-          onDone: function (v) { doSearch(v); }
+          onDone: function (v) { $('searchInput').value = v; scheduleBombujSuggest(v); doSearch(v); }
         });
       }
     });
