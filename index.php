@@ -99,6 +99,7 @@ function wflixSource($s) {
         'prehraj' => 'prehrajto', 'prehrajto' => 'prehrajto', 'prehraj.to' => 'prehrajto',
         'bombuj' => 'bombuj', 'bombuj.si' => 'bombuj',
         'sledujteto' => 'sledujteto', 'sledujteto.cz' => 'sledujteto', 'old.sledujteto.cz' => 'sledujteto',
+        'ct' => 'ct', 'ceskatelevize' => 'ct', 'ceskatelevize.cz' => 'ct',
         'all' => 'all', 'merge' => 'all', 'both' => 'all', 'prehrajto+sledujteto' => 'all',
     ];
     return isset($map[$s]) ? $map[$s] : 'prehrajto';
@@ -110,6 +111,7 @@ function wflixAllowedSourceUrl($source, $url) {
     if (!in_array($scheme, ['http', 'https'], true) || $host === '') return false;
     if ($source === 'prehrajto') return $host === 'prehraj.to' || substr($host, -11) === '.prehraj.to';
     if ($source === 'bombuj') return $host === 'bombuj.si' || substr($host, -10) === '.bombuj.si';
+    if ($source === 'ct') return $host === 'ceskatelevize.cz' || substr($host, -17) === '.ceskatelevize.cz';
     if ($source === 'sledujteto') return $host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz';
     return false;
 }
@@ -341,8 +343,86 @@ function searchSledujteto($query, $page = 1) {
 // Experimental: "Více výsledků" merge mode. Fetches supported sources in parallel/bounded
 // fashion and deduplicates. Individual source failures are ignored; an error is returned only
 // when all sources fail or produce no usable results.
+/**
+ * ČT iVysílání - veřejné GraphQL a video API, bez účtu. Přehrává se jen obsah bez DRM.
+ * Film je v katalogu "pořad" s jedním dílem, proto se nalezené pořady rozbalí na díly.
+ */
+function ctGraphql($query, $vars = []) {
+    $payload = ['query' => $query];
+    if ($vars) $payload['variables'] = $vars;
+    $ch = curl_init('https://api.ceskatelevize.cz/graphql/');
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($payload), CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
+    ]);
+    $body = curl_exec($ch);
+    $c = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $e = curl_error($ch);
+    curl_close($ch);
+    if ($e) return [null, 'ČT: ' . $e];
+    $d = json_decode((string)$body, true);
+    if ($c < 200 || $c >= 300 || empty($d['data'])) return [null, 'ČT HTTP: ' . $c];
+    return [$d['data'], null];
+}
+
+function searchCt($query, $page = 1) {
+    $offset = (max(1, (int)$page) - 1) * 8;
+    list($d, $err) = ctGraphql('query($q:String!){searchShows(limit:8 offset:' . $offset
+        . ' keyword:$q onlyPlayable:true){items{sidp title}}}', ['q' => (string)$query]);
+    if ($err) return ['error' => $err, 'movies' => []];
+    $parts = [];
+    foreach (($d['searchShows']['items'] ?? []) as $i => $show) {
+        $id = preg_replace('/\D/', '', (string)($show['sidp'] ?? ''));
+        if ($id === '') continue;
+        $parts[] = 's' . $i . ':programme(legacySidpOrIdp:"' . $id . '"){title episodes(limit:30 offset:0 orderBy:newest onlyPlayable:true)'
+            . '{items{id title images{card(width:480)}}}}';
+    }
+    if (!$parts) return ['error' => null, 'movies' => []];
+    list($d, $err) = ctGraphql('{' . implode(' ', $parts) . '}');
+    if ($err) return ['error' => $err, 'movies' => []];
+    $movies = [];
+    foreach ($d as $alias => $show) {
+        $name = trim((string)($show['title'] ?? ''));
+        foreach (($show['episodes']['items'] ?? []) as $ep) {
+            $id = preg_replace('/\D/', '', (string)($ep['id'] ?? ''));
+            if ($id === '' || $name === '') continue;
+            $title = trim((string)($ep['title'] ?? ''));
+            $movies[] = [
+                'url' => 'https://www.ceskatelevize.cz/ivysilani/' . $id . '/',
+                'title' => ($title === '' || $title === $name) ? $name : $name . ' - ' . $title,
+                'thumbnail' => (string)($ep['images']['card'] ?? ''),
+                'year' => '',
+                'source' => 'ct',
+            ];
+        }
+    }
+    return ['error' => null, 'movies' => $movies];
+}
+
+function resolveCtVideo($url) {
+    if (!preg_match('#(\d{6,})/?(?:[?\#].*)?$#', (string)$url, $m)) return ['success' => false, 'error' => 'ČT: v odkazu chybí ID dílu', 'source' => 'ct'];
+    list($c, $body, $e) = wflixHttpGet('https://api.ceskatelevize.cz/video/v1/playlist-vod/v1/stream-data/media/external/'
+        . $m[1] . '?canPlayDrm=false&streamType=hls&quality=web', 20, ['Accept: application/json']);
+    $d = json_decode((string)$body, true);
+    $stream = $d['streams'][0] ?? null;
+    if ($e || $c < 200 || $c >= 300 || empty($stream['url'])) {
+        return ['success' => false, 'error' => 'ČT: stream není dostupný (' . ($e ?: 'HTTP ' . $c) . '), může být jen s DRM nebo omezený na ČR', 'source' => 'ct'];
+    }
+    $subs = [];
+    foreach (($stream['subtitles'] ?? []) as $s) {
+        foreach (($s['files'] ?? []) as $f) {
+            if (($f['format'] ?? '') !== 'vtt' || empty($f['url'])) continue;
+            $lang = ($s['language'] ?? '') === 'ces' ? 'cs' : (string)($s['language'] ?? '');
+            $subs[] = ['url' => $f['url'], 'lang' => $lang, 'label' => $lang === 'cs' ? 'Čeština' : strtoupper($lang), 'default' => false];
+        }
+    }
+    // Odkaz nekončí na .m3u8; přehrávače poznají HLS podle této kotvy (na server se neposílá).
+    $video = $stream['url'] . '#index.m3u8';
+    return ['success' => true, 'videoUrl' => $video, 'pageUrl' => $url, 'allUrls' => [$video], 'subtitles' => $subs, 'source' => 'ct', 'hint' => null];
+}
+
 function wflixSourceLabel($source) {
-    $labels = ['prehrajto' => 'Prehraj.to', 'sledujteto' => 'Sledujteto', 'bombuj' => 'Bombuj'];
+    $labels = ['prehrajto' => 'Prehraj.to', 'sledujteto' => 'Sledujteto', 'bombuj' => 'Bombuj', 'ct' => 'ČT iVysílání'];
     return isset($labels[$source]) ? $labels[$source] : $source;
 }
 
@@ -474,12 +554,18 @@ function searchAll($query, $page = 1) {
     if (empty($r1['movies']) && !empty($r1['error'])) $errs[] = $r1['error'];
     if (empty($r2['movies']) && !empty($r2['error'])) $errs[] = $r2['error'];
     if (empty($r3['movies']) && !empty($r3['error'])) $errs[] = $r3['error'];
+    if ($wantSource('ct')) {
+        $ct = searchCt($query, $page);
+        $allMovies = array_merge($allMovies, $ct['movies']);
+        if (!empty($ct['error'])) $errs[] = $ct['error'];
+    }
     $merged = wflixDedupMovies($allMovies);
     $err = (!empty($merged) || empty($errs)) ? null : implode(' | ', $errs);
-    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj'], 'errors' => $errs];
+    return ['error' => $err, 'status' => $r1['status'] ?? 0, 'movies' => $merged, 'sources' => ['prehrajto', 'sledujteto', 'bombuj', 'ct'], 'errors' => $errs];
 }
 
 function resolveSourceVideo($source, $url) {
+    if ($source === 'ct') return resolveCtVideo($url);
     if ($source === 'bombuj') {
         list($c, $html, $e) = wflixHttpGet($url, 30, ['Referer: https://www.bombuj.si/']);
         if ($e || $c < 200 || $c >= 300) return ['success' => false, 'error' => 'Bombuj: nelze načíst stránku videa' . ($e ? " ($e)" : " (HTTP $c)"), 'source' => 'bombuj'];
@@ -614,7 +700,9 @@ function handleSearch($source = 'prehrajto') {
     }
 
     $fallbackUsed = null;
-    if ($source === 'bombuj') {
+    if ($source === 'ct') {
+        $r = searchCt($query, $page);
+    } elseif ($source === 'bombuj') {
         $r = searchBombuj($query);
     } elseif ($source === 'sledujteto') {
         $r = searchSledujteto($query, $page);
@@ -1184,6 +1272,7 @@ function handleVideo($source = 'prehrajto') {
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));
         $inferred = $source;
         if ($host === 'bombuj.si' || substr($host, -10) === '.bombuj.si') $inferred = 'bombuj';
+        elseif ($host === 'ceskatelevize.cz' || substr($host, -17) === '.ceskatelevize.cz') $inferred = 'ct';
         elseif ($host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz') $inferred = 'sledujteto';
         elseif ($host === 'prehraj.to' || substr($host, -11) === '.prehraj.to') $inferred = 'prehrajto';
         if (!wflixAllowedSourceUrl($inferred, $url)) {

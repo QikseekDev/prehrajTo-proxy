@@ -486,10 +486,10 @@ static bool IsAllowedHost(string host, params string[] domains) =>
 static bool IsAllowedSourcePageUrl(string u) =>
     Uri.TryCreate(u, UriKind.Absolute, out var x)
     && (x.Scheme == Uri.UriSchemeHttp || x.Scheme == Uri.UriSchemeHttps)
-    && IsAllowedHost(x.Host, "prehraj.to", "bombuj.si", "sledujteto.cz");
+    && IsAllowedHost(x.Host, "prehraj.to", "bombuj.si", "sledujteto.cz", "ceskatelevize.cz");
 
 // Zdroje "první linie": rychlé výchozí hledání bez bombuj a sledujteto.
-string[] Line1Sources = { "prehrajto" };
+string[] Line1Sources = { "prehrajto", "ct" };
 
 static string NormalizeSource(string? s)
 {
@@ -500,6 +500,7 @@ static string NormalizeSource(string? s)
         "prehraj" or "prehrajto" or "prehraj.to" => "prehrajto",
         "bombuj" or "bombuj.si" => "bombuj",
         "sledujteto" or "sledujteto.cz" or "old.sledujteto.cz" => "sledujteto",
+        "ct" or "ceskatelevize" or "ceskatelevize.cz" => "ct",
         "line1" or "first" or "default" or "defaultline" => "line1",
         "all" or "merge" or "both" or "prehrajto+sledujteto" => "all",
         _ => "prehrajto"
@@ -1826,6 +1827,7 @@ app.MapGet("/api/proxy", async (string url, string? source, string[]? proxy, IHt
     {
         if (IsAllowedHost(u.Host, "bombuj.si")) src = "bombuj";
         else if (IsAllowedHost(u.Host, "sledujteto.cz")) src = "sledujteto";
+        else if (IsAllowedHost(u.Host, "ceskatelevize.cz")) src = "ct";
         else if (IsAllowedHost(u.Host, "prehraj.to")) src = "prehrajto";
     }
     // Vypnutý zdroj se neobsluhuje ani tady - jinak by se dal obejít /api/search a přehrávat dál.
@@ -1839,7 +1841,7 @@ app.MapGet("/api/proxy", async (string url, string? source, string[]? proxy, IHt
             enabled = adminStore.Current.Sources.Enabled(),
         }, statusCode: 400);
     if (!IsAllowedSourcePageUrl(url))
-        return Results.BadRequest(new { success = false, error = "URL must be from a supported source (prehraj.to, bombuj.si, sledujteto.cz)" });
+        return Results.BadRequest(new { success = false, error = "URL must be from a supported source (prehraj.to, bombuj.si, sledujteto.cz, ceskatelevize.cz)" });
 
     // Jen PHP proxy servery, zkoušené postupně. 2xx s normální odpovědí = vyhrává;
     // 429/403/5xx nebo {"success":false} = prohra a bere se další zdroj.
@@ -1883,6 +1885,7 @@ static string? SourceFromUrl(string url)
     if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return null;
     if (IsAllowedHost(u.Host, "bombuj.si")) return "bombuj";
     if (IsAllowedHost(u.Host, "sledujteto.cz")) return "sledujteto";
+    if (IsAllowedHost(u.Host, "ceskatelevize.cz")) return "ct";
     if (IsAllowedHost(u.Host, "prehraj.to")) return "prehrajto";
     return null;
 }

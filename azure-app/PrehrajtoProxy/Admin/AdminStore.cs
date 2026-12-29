@@ -45,6 +45,8 @@ public sealed class SourcesConfig
     public bool Prehrajto { get; set; } = true;
     public bool Sledujteto { get; set; } = true;
     public bool Bombuj { get; set; } = true;
+    /// <summary>ČT iVysílání - veřejné API, bez účtu.</summary>
+    public bool Ct { get; set; } = true;
     /// <summary>Automatický fallback prehrajto -> sledujteto při prázdném výsledku/chybě.</summary>
     public bool Fallback { get; set; } = true;
     /// <summary>Nejvyšší stránka, kterou /api/search pustí (1-50).</summary>
@@ -55,6 +57,7 @@ public sealed class SourcesConfig
         Prehrajto ? "prehrajto" : null,
         Sledujteto ? "sledujteto" : null,
         Bombuj ? "bombuj" : null,
+        Ct ? "ct" : null,
     }.Where(x => x != null).Select(x => x!).ToArray();
 
     public bool IsEnabled(string source) => source switch
@@ -65,6 +68,7 @@ public sealed class SourcesConfig
         "prehrajto" => Prehrajto,
         "sledujteto" => Sledujteto,
         "bombuj" => Bombuj,
+        "ct" => Ct,
         _ => false,
     };
 }

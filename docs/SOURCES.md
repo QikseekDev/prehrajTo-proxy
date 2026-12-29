@@ -1,6 +1,6 @@
 # Zdroje obsahu: co appka umí a co je jen katalog
 
-Wflix umí tři weby: **prehraj.to** (přes PHP proxy), **bombuj.si**, a **sledujteto.cz**. Všechny kromě prehraj.to jedou přes
+Wflix umí čtyři zdroje: **prehraj.to** (přes PHP proxy), **bombuj.si**, **sledujteto.cz** a **ČT iVysílání** (veřejné API, jen obsah bez DRM). Všechny kromě prehraj.to jedou přes
 veřejná JSON rozhraní a jsou součástí „vrstvy jedna“ – hledají se souběžně při
 „Více výsledků“ (`source=all`), žádný z nich není fallback jiného.
 

@@ -30,12 +30,13 @@ function isPrehrajUrl($u) {
     return $host === 'prehraj.to' || substr($host, -11) === '.prehraj.to';
 }
 
-function wflixSource($s) {
+function routerSource($s) {
     $s = strtolower(trim((string)$s));
     $map = [
         'prehraj' => 'prehrajto', 'prehrajto' => 'prehrajto', 'prehraj.to' => 'prehrajto',
         'bombuj' => 'bombuj', 'bombuj.si' => 'bombuj',
         'sledujteto' => 'sledujteto', 'sledujteto.cz' => 'sledujteto', 'old.sledujteto.cz' => 'sledujteto',
+        'ct' => 'ct', 'ceskatelevize' => 'ct', 'ceskatelevize.cz' => 'ct', 'line1' => 'line1',
         'all' => 'all', 'merge' => 'all', 'both' => 'all', 'prehrajto+sledujteto' => 'all',
     ];
     return isset($map[$s]) ? $map[$s] : 'prehrajto';
@@ -47,6 +48,7 @@ function isAllowedSourceUrl($source, $u) {
     if (!$host || !in_array($scheme, ['http', 'https'], true)) return false;
     if ($source === 'prehrajto') return $host === 'prehraj.to' || substr($host, -11) === '.prehraj.to';
     if ($source === 'bombuj') return $host === 'bombuj.si' || substr($host, -10) === '.bombuj.si';
+    if ($source === 'ct') return $host === 'ceskatelevize.cz' || substr($host, -17) === '.ceskatelevize.cz';
     if ($source === 'sledujteto') return $host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz';
     return isPrehrajUrl($u);
 }
@@ -233,12 +235,12 @@ const STREAM_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 
 // stránku načte skutečným prohlížečem a vrátí její HTML. Používá se jen jako fallback,
 // když zdroj odpoví Cloudflare výzvou (403/503 nebo "Just a moment"), takže běžné
 // požadavky to nezdrží. Zapíná se přes FLARESOLVERR_URL (např. http://127.0.0.1:8191).
-function wflixFlareSolverrUrl() {
+function routerFlareSolverrUrl() {
     $url = getenv('FLARESOLVERR_URL');
     return is_string($url) ? rtrim(trim($url), '/') : '';
 }
 
-function wflixLooksBlocked($code, $body) {
+function routerLooksBlocked($code, $body) {
     if ($code === 403 || $code === 503) return true;
     $b = is_string($body) ? $body : '';
     return stripos($b, 'Just a moment') !== false
@@ -247,8 +249,8 @@ function wflixLooksBlocked($code, $body) {
 }
 
 // Vrací [kód, html] nebo null, když FlareSolverr není nastavený nebo selhal.
-function wflixFlareSolverrGet($url, $timeout = 45) {
-    $base = wflixFlareSolverrUrl();
+function routerFlareSolverrGet($url, $timeout = 45) {
+    $base = routerFlareSolverrUrl();
     if ($base === '' || !function_exists('curl_init')) return null;
 
     $ch = curl_init($base . '/v1');
@@ -295,8 +297,8 @@ function curlText($url, $timeout = 30) {
     curl_close($ch);
 
     // Cloudflare výzva na cílové stránce: zkusit znovu přes FlareSolverr, pokud je nastavený.
-    if (wflixLooksBlocked($code, $body)) {
-        $solved = wflixFlareSolverrGet($url, $timeout);
+    if (routerLooksBlocked($code, $body)) {
+        $solved = routerFlareSolverrGet($url, $timeout);
         if ($solved !== null && $solved[0] >= 200 && $solved[0] < 400 && $solved[1] !== '') {
             return [$solved[0], $solved[1], ''];
         }
@@ -657,8 +659,11 @@ switch ($path) {
         $q = $_GET['q'] ?? '';
         $page = (int)($_GET['page'] ?? 1);
         if ($page < 1) $page = 1;
-        $source = wflixSource($_GET['source'] ?? 'prehrajto');
-        $qs = 'action=search&q=' . rawurlencode($q) . ($page > 1 ? '&page=' . $page : '') . '&source=' . rawurlencode($source);
+        $source = routerSource($_GET['source'] ?? 'prehrajto');
+        // Výchozí hledání appky: prehraj.to a ČT sloučené.
+        if ($source === 'line1') { $source = 'all'; $_GET['only'] = 'prehrajto,ct'; }
+        $qs = 'action=search&q=' . rawurlencode($q) . ($page > 1 ? '&page=' . $page : '') . '&source=' . rawurlencode($source)
+            . (!empty($_GET['only']) ? '&only=' . rawurlencode($_GET['only']) : '');
         if ($proxies) sendRaceWinner(viaProxyRace($proxies, $qs, 30));
         else setActiveSource('direct');
         // proxy selhaly (429 atd.) -> jedeme přímo přes index.php na tomhle serveru
@@ -682,10 +687,11 @@ switch ($path) {
 
     case '/api/proxy':
         $url = $_GET['url'] ?? '';
-        $source = wflixSource($_GET['source'] ?? 'prehrajto');
+        $source = routerSource($_GET['source'] ?? 'prehrajto');
         if ($url === '') jsonError(['success' => false, 'error' => 'Missing url parameter']);
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));
         if ($host === 'bombuj.si' || substr($host, -10) === '.bombuj.si') $source = 'bombuj';
+        elseif ($host === 'ceskatelevize.cz' || substr($host, -17) === '.ceskatelevize.cz') $source = 'ct';
         elseif ($host === 'sledujteto.cz' || substr($host, -14) === '.sledujteto.cz') $source = 'sledujteto';
         elseif ($host === 'prehraj.to' || substr($host, -11) === '.prehraj.to') $source = 'prehrajto';
         if (!isAllowedSourceUrl($source, $url)) jsonError(['success' => false, 'error' => 'URL is not allowed for the selected source']);
