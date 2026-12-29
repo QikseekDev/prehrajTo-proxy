@@ -46,7 +46,7 @@ Vypnuté, dokud se nenastaví; při výpadku zdroje tiše zmizí.
 
 | Vrstva | Nastavení | Co přidá |
 |---|---|---|
-| ČSFD metadata | `Csfd:BaseUrl` | hodnocení, žánry, plakát |
+| ČSFD metadata | `Csfd:Enabled` | vyhledávání, hodnocení, žánry, plakát a tvůrci |
 | EPG | `Epg:Urls` | program na dlaždicích Živě |
 | FlareSolverr | `FLARESOLVERR_URL` | obejití Cloudflare výzvy v PHP proxy |
 
@@ -64,8 +64,24 @@ Přehled zdrojů obsahu: [docs/SOURCES.md](docs/SOURCES.md).
 | `GET /api/live?country=cz` | seznam IPTV kanálů |
 | `GET /api/live/hls?url=` | relay HLS playlistu a segmentů |
 | `GET /api/thumb?q=` | plakát pro homepage |
-| `GET /api/meta?q=&y=` | ČSFD metadata |
+| `GET /api/meta/search?q=` | ČSFD návrhy pro autocomplete (max. 15) |
+| `GET /api/meta?q=&y=` | ČSFD metadata titulu |
 | `GET /api/config` | údržba a stav vypínačů |
+
+### ČSFD metadata
+
+ČSFD se čte přímo z veřejných HTML stránek. Není potřeba provozovat samostatný scraper server. `Csfd:Enabled` je ve výchozím stavu `true`; lze ho vypnout
+nastavením `Csfd__Enabled=false`. Klient cachuje výsledky a při HTTP 429 nebo anti-bot
+výzvě požadavek neopakuje ani se ji nepokouší obcházet.
+
+- `GET /api/meta/search?q=Harry%20Potter` – návrhy s ID, názvem, rokem, typem,
+  plakátem a URL ČSFD.
+- `GET /api/meta?q=Harry%20Potter&y=2007` – detail s hodnocením, počtem hodnocení,
+  počtem recenzí, žánry, délkou, zeměmi, režisérem, obsazením a náhledem traileru.
+- `GET /api/thumb?src=csfd&q=Harry%20Potter&y=2007` – plakát ve stávajícím formátu thumbnailu.
+
+Trailer preview je pouze obrázek náhledu; HTML neposkytuje přímou URL videa. Logo
+filmu se v dodaném HTML nenachází, proto ho API nevymýšlí.
 
 ## Komponenty
 
