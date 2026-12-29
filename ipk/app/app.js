@@ -944,7 +944,7 @@
   function scheduleBombujSuggest(value) {
     var q = String(value || '').replace(/\s+/g, ' ').trim();
     clearTimeout(bombujSuggestTimer);
-    if (q.length < 4) { hideBombujSuggest(); bombujSuggestQuery = ''; return; }
+    if (q.length < 3) { hideBombujSuggest(); bombujSuggestQuery = ''; return; }
     if (q.toLowerCase() === bombujSuggestQuery.toLowerCase()) return;
     if (bombujSuggestController) bombujSuggestController.abort();
     bombujSuggestTimer = setTimeout(function () {

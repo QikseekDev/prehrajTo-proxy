@@ -3806,7 +3806,7 @@
         const searchBox = document.getElementById('searchBox');
         window.addEventListener('scroll', () => navEl.classList.toggle('solid', window.scrollY > 40));
         searchInput.addEventListener('input', () => searchBox.classList.toggle('has-text', searchInput.value.length > 0));
-        // Bombuj autocomplete: only query after 4+ characters and a 550 ms pause.
+        // Bombuj autocomplete: only query after 3+ characters and a 550 ms pause.
         const bombujSuggest = document.createElement('div');
         bombujSuggest.className = 'bombuj-suggest';
         bombujSuggest.hidden = true;
@@ -3893,7 +3893,7 @@
         function scheduleBombujSuggestions(value) {
             const q = String(value || '').trim().replace(/\s+/g, ' ');
             clearTimeout(bombujSuggestTimer);
-            if (q.length < 4) { hideBombujSuggestions(); bombujSuggestQuery = ''; return; }
+            if (q.length < 3) { hideBombujSuggestions(); bombujSuggestQuery = ''; return; }
             if (q.toLocaleLowerCase() === bombujSuggestQuery.toLocaleLowerCase()) return;
             if (bombujSuggestController) bombujSuggestController.abort();
             bombujSuggestTimer = setTimeout(async () => {
