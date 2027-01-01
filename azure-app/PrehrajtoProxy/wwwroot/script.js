@@ -786,6 +786,15 @@
             return String(str ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         }
 
+        function safeImageUrl(value) {
+            try {
+                const url = new URL(String(value ?? ''), window.location.href);
+                return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+            } catch {
+                return '';
+            }
+        }
+
         // Ikony jsou inline SVG: emoji se na každém systému kreslí jinak, nedají se obarvit
         // ani sjednotit tloušťku tahu - v UI proto žádné emoji není.
         const ICON = {
@@ -1724,17 +1733,42 @@
                 }
             };
 
-            card.innerHTML = `
-                    <div class="card-play"><i>${ICON.play}</i></div>
-                    <img src="${movie.thumbnail || THUMB_PLACEHOLDER}" alt=""
-                         width="640" height="360" loading="lazy" decoding="async"
-                         onerror="this.onerror=null;this.src='${THUMB_PLACEHOLDER}'">
-                    ${favBtnHtml({ url: movie.url, title: movie.title, poster: movie.thumbnail || '' })}
-                    <div class="info">
-                        <div class="title">${movie.title}</div>
-                        ${movie.year ? `<div class="year">${movie.year}</div>` : ''}
-                    </div>
-                `;
+            const play = document.createElement('div');
+            play.className = 'card-play';
+            const playIcon = document.createElement('i');
+            playIcon.innerHTML = ICON.play;
+            play.appendChild(playIcon);
+            card.appendChild(play);
+
+            const image = document.createElement('img');
+            image.src = safeImageUrl(movie.thumbnail) || THUMB_PLACEHOLDER;
+            image.alt = '';
+            image.width = 640;
+            image.height = 360;
+            image.loading = 'lazy';
+            image.decoding = 'async';
+            image.onerror = () => {
+                image.onerror = null;
+                image.src = THUMB_PLACEHOLDER;
+            };
+            card.appendChild(image);
+
+            const favorite = favBtnHtml({ url: movie.url, title: movie.title, poster: movie.thumbnail || '' });
+            if (favorite) card.insertAdjacentHTML('beforeend', favorite);
+
+            const info = document.createElement('div');
+            info.className = 'info';
+            const title = document.createElement('div');
+            title.className = 'title';
+            title.textContent = String(movie.title ?? '');
+            info.appendChild(title);
+            if (movie.year) {
+                const year = document.createElement('div');
+                year.className = 'year';
+                year.textContent = String(movie.year);
+                info.appendChild(year);
+            }
+            card.appendChild(info);
             return card;
         }
 

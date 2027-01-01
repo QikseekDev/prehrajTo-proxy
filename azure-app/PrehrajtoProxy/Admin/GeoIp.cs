@@ -86,7 +86,7 @@ public sealed class GeoIpService
             var body = JsonSerializer.Serialize(batch);
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(6));
-            using var req = new HttpRequestMessage(HttpMethod.Post, "http://ip-api.com/batch?fields=status,message,country,countryCode,city,isp,query")
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://ip-api.com/batch?fields=status,message,country,countryCode,city,isp,query")
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             };

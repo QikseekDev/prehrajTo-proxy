@@ -127,7 +127,8 @@ function wflixHttpGet($url, $timeout = 30, $headers = []) {
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_FOLLOWLOCATION => true,
         CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_TIMEOUT => $timeout,
         CURLOPT_HTTPHEADER => array_merge($base, $headers),
         CURLOPT_ENCODING => '',
@@ -161,7 +162,8 @@ function wflixHttpPost($url, $data, $timeout = 30, $headers = []) {
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_FOLLOWLOCATION => true,
         CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_TIMEOUT => $timeout,
         CURLOPT_HTTPHEADER => array_merge($base, $headers),
         CURLOPT_ENCODING => '',
@@ -446,13 +448,13 @@ function searchAll($query, $page = 1) {
     $ch1 = curl_init($prehrajUrl);
     curl_setopt_array($ch1, [
         CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 25,
-        CURLOPT_USERAGENT => $ua, CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_USERAGENT => $ua, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Accept-Language: cs-CZ,cs;q=0.9,en;q=0.5'],
     ]);
     $ch2 = curl_init($st['url']);
     curl_setopt_array($ch2, [
         CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 20,
-        CURLOPT_USERAGENT => $ua, CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_USERAGENT => $ua, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => [
             'Accept: application/json, text/plain, */*',
             'Accept-Language: cs-CZ,cs;q=0.9,sk;q=0.8,en;q=0.5',
@@ -464,7 +466,7 @@ function searchAll($query, $page = 1) {
     $ch3 = curl_init('https://www.bombuj.si/uvod.php');
     curl_setopt_array($ch3, [
         CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 20,
-        CURLOPT_USERAGENT => $ua, CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_USERAGENT => $ua, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => ['Accept-Language: cs-CZ,cs;q=0.9,sk;q=0.8,en;q=0.5'],
     ]);
     curl_multi_add_handle($mh, $ch1);
@@ -610,7 +612,8 @@ function resolveSourceVideo($source, $url) {
                 CURLOPT_TIMEOUT => 25,
                 CURLOPT_CONNECTTIMEOUT => 10,
                 CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                CURLOPT_SSL_VERIFYPEER => false,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_ENCODING => '',
                 CURLOPT_HTTPHEADER => [
                     'Accept: application/json, text/plain, */*',
@@ -775,7 +778,8 @@ function searchPrehraj($query, $page = 1) {
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
     curl_setopt($ch, CURLOPT_TIMEOUT, 30);
 
     $html = curl_exec($ch);
@@ -900,7 +904,8 @@ function wflixItunesThumb($term, $pattern, $y) {
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
     curl_setopt($ch, CURLOPT_TIMEOUT, 15);
     $body = curl_exec($ch);
     $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -1082,7 +1087,8 @@ function wflixFollowSafe($url, $maxHops = 4) {
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_TIMEOUT => 15,
             CURLOPT_CONNECTTIMEOUT => 8,
-            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_RESOLVE => $resolve,
             CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         ]);
@@ -1150,7 +1156,8 @@ function handleStream() {
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);   // přesměrování už vyřešil wflixFollowSafe
     curl_setopt($ch, CURLOPT_RESOLVE, $safe['resolve']);
     curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
     curl_setopt($ch, CURLOPT_TIMEOUT, 0); // No timeout for streaming
     curl_setopt($ch, CURLOPT_BUFFERSIZE, 8192);
     
@@ -1307,7 +1314,8 @@ function handleVideo($source = 'prehrajto') {
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
     curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
     curl_setopt($ch, CURLOPT_TIMEOUT, 30);
     
     $html = curl_exec($ch);
@@ -1400,7 +1408,8 @@ function wflixHealthProbe($url, $timeout = 8, $headers = [], $post = null) {
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_FOLLOWLOCATION => true,
         CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_TIMEOUT => $timeout,
         CURLOPT_CONNECTTIMEOUT => min(5, $timeout),
         CURLOPT_HTTPHEADER => array_merge($base, $headers),
@@ -1437,7 +1446,8 @@ function handleHealth() {
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_TIMEOUT => 8, CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            CURLOPT_SSL_VERIFYPEER => false, CURLOPT_HTTPHEADER => array_merge($base, isset($c['headers']) ? $c['headers'] : []), CURLOPT_ENCODING => '',
+            CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_HTTPHEADER => array_merge($base, isset($c['headers']) ? $c['headers'] : []), CURLOPT_ENCODING => '',
         ]);
         curl_multi_add_handle($mh, $ch);
         $chs[$i] = ['ch' => $ch, 't0' => $t0, 'meta' => $c];
